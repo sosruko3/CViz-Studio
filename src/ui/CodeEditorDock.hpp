@@ -1,0 +1,142 @@
+#pragma once
+
+#include "backend/ThemeManager.hpp"
+#include "core/CostAnalyzer.hpp"
+#include "core/TraceModel.hpp"
+#include "ui/AppSettingsStore.hpp"
+#include "ui/CxxCodeEditor.hpp"
+#include "ui/FindReplaceBar.hpp"
+
+#include <QFrame>
+#include <QLabel>
+#include <QMap>
+#include <QPlainTextEdit>
+#include <QPushButton>
+#include <QTabBar>
+#include <QVBoxLayout>
+#include <QWidget>
+#include <Qsci/qsciapis.h>
+#include <Qsci/qscilexercpp.h>
+
+namespace cviz {
+
+class CodeEditorDock final : public QWidget {
+    Q_OBJECT
+public:
+    explicit CodeEditorDock(QWidget* parent = nullptr);
+
+    void triggerSaveAndRun();
+    void applyTheme(const Theme& theme);
+
+    // Load either a single file or a multi-file project list (path -> content)
+    void loadTargetFiles(
+        const QString& targetName,
+        const QList<QPair<QString, QString>>& filesAndContents
+    );
+
+    QMap<QString, QString> allFileContents() const;
+    QString currentFilePath() const { return activeFilePath_; }
+    QString currentText() const;
+    bool isDirty() const;
+    bool isFileDirty(const QString& absPath) const;
+    void markAllSaved();
+
+    void handleExternalFileChange(const QString& absPath, const QString& diskContent);
+    void hideExternalConflictBanner();
+
+    void setCompileError(const CompileError* err);
+    void setExecutionLocation(const QString& absFile, int lineNumber, bool isCrash);
+    void focusSourceLocation(const QString& absFile, int lineNumber);
+    void setTraceCostSummary(const CostSummary* summary);
+    void setTraceAsm(const AsmUnit& asmO0);
+    void setInlineLensSettings(const InlineLensSettings& settings);
+    void openFindBar(bool withReplace);
+    void closeFindBar();
+    bool isFindBarOpen() const;
+    void focusEditor();
+    CxxCodeEditor* editorWidget() const { return editor_; }
+
+signals:
+    void saveAndRunRequested(const QMap<QString, QString>& allModifiedOrCurrent);
+    void dirtyStateChanged(bool dirty);
+    void cursorLineChanged(const QString& absFile, int lineNumber);
+
+protected:
+private:
+    struct TabBuffer {
+        QString filePath;
+        QString content;
+        bool dirty = false;
+        int cursorLine = 0;
+        int cursorIndex = 0;
+        int firstVisibleLine = 0;
+    };
+
+    struct StyledSegment {
+        QString text;
+        int relStyle = 0;
+    };
+    using StyledAnnotationLine = QList<StyledSegment>;
+
+    void setupUi();
+    void setupAutocomplete();
+    void setupMarkers();
+    void applyLensStyles();
+    void refreshInlineLenses();
+    void refreshLineAnnotation(int lineIdx);
+    void applyStyledAnnotation(int lineIdx, const QList<StyledAnnotationLine>& styledLines);
+    void clearInlineLenses();
+    std::vector<const AsmInstruction*> asmForLine(int lineOneBased) const;
+    void setHoveredDrawerLine(int lineZero);
+    void onGutterLineClicked(int lineZero);
+    void updateMarginWidth();
+    void flushCurrentTabState();
+    void switchToFileTab(const QString& absPath, bool updateTabBar = true);
+    void refreshTabTitles();
+
+    struct LineLeakGroup {
+        int count = 0;
+        int bytes = 0;
+        QStringList details;
+    };
+
+    QString targetName_;
+    QString activeFilePath_;
+    QString pendingConflictFile_;
+    QString pendingDiskContent_;
+    Theme theme_;
+
+    QMap<QString, TabBuffer> buffers_;
+    QStringList tabOrder_;
+    const CompileError* lastCompileError_ = nullptr;
+    CostSummary costSummary_;
+    bool hasCostSummary_ = false;
+    AsmUnit asmO0_;
+    InlineLensSettings lensSettings_;
+    QMap<int, LineLeakGroup> leaksByLine_;
+    int pinnedDrawerLine_ = -1;
+    int hoveredDrawerLine_ = -1;
+    bool lensesStale_ = false;
+
+    QVBoxLayout* rootLay_ = nullptr;
+    QTabBar* fileTabBar_ = nullptr;
+
+    QFrame* conflictBanner_ = nullptr;
+    QLabel* conflictLbl_ = nullptr;
+    QFrame* errorBanner_ = nullptr;
+    QLabel* errorSummaryLbl_ = nullptr;
+    QPlainTextEdit* errorRawView_ = nullptr;
+    QPushButton* toggleRawBtn_ = nullptr;
+
+    FindReplaceBar* findBar_ = nullptr;
+
+    CxxCodeEditor* editor_ = nullptr;
+    QsciLexerCPP* lexer_ = nullptr;
+    QsciAPIs* apis_ = nullptr;
+
+    int markerActive_ = -1;
+    int markerCrash_ = -1;
+    int markerError_ = -1;
+};
+
+} // namespace cviz

@@ -1,0 +1,26 @@
+# Build outputs & CMake / IDE artifacts
+build/
+build-*/
+CMakeUserPresets.json
+compile_commands.json
+.cache/
+.vscode/
+.idea/
+*.user
+
+# Compiled binaries & Python cache
+*.o
+*.obj
+*.a
+*.so
+*.dll
+*.dylib
+*.exe
+__pycache__/
+*.py[cod]
+
+# User runtime state
+workspace/world.json
+
+# Root screenshots, raw prompt drafts & scratch design/impl notes
+bcp/

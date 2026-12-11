@@ -1,0 +1,148 @@
+#pragma once
+
+#include "backend/ThemeManager.hpp"
+#include "core/LayoutEngine.hpp"
+#include "core/TraceModel.hpp"
+#include "ui/CanvasSelectionHud.hpp"
+#include "ui/DsIslandItem.hpp"
+#include "ui/WingOverlayManager.hpp"
+#include "ui/WorldMinimapWidget.hpp"
+
+#include <QGraphicsScene>
+#include <QGraphicsView>
+#include <QLabel>
+#include <QMap>
+#include <QPushButton>
+#include <QTimer>
+#include <QVariantAnimation>
+
+namespace cviz {
+
+class WorldCanvasView final : public QGraphicsView {
+    Q_OBJECT
+public:
+    explicit WorldCanvasView(QWidget* parent = nullptr);
+
+    void setTheme(const Theme& theme);
+    void setIslandOpacityPercent(int percent);
+    int islandOpacityPercent() const { return islandOpacityPercent_; }
+
+    DsIslandItem* addOrGetIsland(const QString& id, const QString& title, const QString& targetPath);
+    DsIslandItem* island(const QString& id) const;
+    QList<DsIslandItem*> allIslands() const { return islands_.values(); }
+    void removeIsland(const QString& id);
+    void clearIslands();
+
+    void setActiveIsland(const QString& id);
+    QString activeIslandId() const { return activeIslandId_; }
+    void setLastFocusedIslandId(const QString& id);
+    QPointF suggestNextIslandPos() const;
+
+    void setMinimapEnabled(bool enabled);
+    bool isMinimapEnabled() const { return minimapEnabled_; }
+
+    void renderActiveState(
+        const QString& islandId,
+        const TraceStep* step,
+        const TraceStep* prevStep,
+        const AppSettings& settings,
+        const CompileError* compileError,
+        bool isNewTrace
+    );
+
+    void renderIslandSnapshot(
+        const QString& islandId,
+        const TraceStep* step,
+        const AppSettings& settings,
+        bool hasError
+    );
+
+    QRectF currentCameraRect() const;
+    void setCameraRect(const QRectF& rect);
+    CanvasSelectionHud* selectionHud() const { return selectionHud_; }
+    WingOverlayManager* wings() const { return wings_; }
+    IslandActionStrip* actionStrip() const { return wings_ ? wings_->actionStrip() : nullptr; }
+    IslandMiniPlayer* miniPlayer() const { return wings_ ? wings_->miniPlayer() : nullptr; }
+
+    void toggleExpandActiveIsland();
+    void repositionOverlays();
+
+public slots:
+    void fitActiveIsland(bool smooth = true);
+    void autoPanForWingChange(int wingIndex, bool opened);
+
+signals:
+    void islandSelected(const QString& islandId);
+    void islandUnpinRequested(const QString& islandId);
+    void worldGeometryChanged();
+    void emptyCanvasClicked();
+    void zoomedOutUnfocusRequested();
+    void minimapIslandActivated(const QString& islandId);
+    void backToContentRequested(const QString& islandId);
+    void nodeClicked(const QString& islandId, const QString& nodeAddr, const QString& structName);
+    void nodeDoubleClicked(const QString& islandId, const QString& nodeAddr);
+    void edgeClicked(const QString& islandId, const QString& from, const QString& label, const QString& to);
+    void edgeDoubleClicked(const QString& islandId, const QString& from, const QString& label, const QString& to);
+    void selectionCleared(const QString& islandId);
+
+protected:
+    void drawBackground(QPainter* painter, const QRectF& rect) override;
+    void wheelEvent(QWheelEvent* event) override;
+    void mousePressEvent(QMouseEvent* event) override;
+    void mouseMoveEvent(QMouseEvent* event) override;
+    void mouseReleaseEvent(QMouseEvent* event) override;
+    void mouseDoubleClickEvent(QMouseEvent* event) override;
+    void resizeEvent(QResizeEvent* event) override;
+    void showEvent(QShowEvent* event) override;
+
+private:
+    void applyCamera(qreal scale, const QPointF& sceneCenter);
+    void animateCameraTo(qreal targetScale, const QPointF& targetCenter, bool smooth);
+    QPointF computeBalancedSceneCenter(const QRectF& cardSceneRect, qreal scale) const;
+    void fitRect(const QRectF& targetRect, bool smooth);
+    void fitRectWithMargins(const QRectF& cardSceneRect, const QMargins& marginsPx, bool smooth);
+    void refreshIslandFrames();
+    void updateInactiveDimming();
+    void positionCornerHuds();
+    void updateVoidPillAndMinimap();
+    void showOverlayMessage(const QString& title, const QString& subtitle, bool isError);
+    void hideOverlayMessage();
+
+    QGraphicsScene scene_;
+    QMap<QString, DsIslandItem*> islands_;
+    QMap<QString, int> minimapColorSlots_;
+    int nextColorSlot_ = 0;
+    QString activeIslandId_;
+    QString lastFocusedIslandId_;
+    Theme theme_;
+    int islandOpacityPercent_ = 30;
+    bool minimapEnabled_ = true;
+
+    bool autoFitEnabled_ = true;
+    bool pendingFitActive_ = false;
+    bool hasFittedTrace_ = false;
+    QString lastBoundsKey_;
+
+    bool panning_ = false;
+    bool pressedOnInteractiveItem_ = false;
+    QPoint panStart_;
+    QPoint panStartScroll_;
+
+    QTimer resizeDebounce_;
+    QVariantAnimation camAnim_;
+    qreal camStartScale_ = 1.0;
+    qreal camTargetScale_ = 1.0;
+    QPointF camStartCenter_;
+    QPointF camTargetCenter_;
+
+    CanvasSelectionHud* selectionHud_ = nullptr;
+    WingOverlayManager* wings_ = nullptr;
+    WorldMinimapWidget* minimap_ = nullptr;
+    QPushButton* backToContentBtn_ = nullptr;
+    QString voidReturnTargetId_;
+    QWidget* emptyOverlay_ = nullptr;
+    QLabel* emptyTitle_ = nullptr;
+    QLabel* emptySub_ = nullptr;
+};
+
+} // namespace cviz

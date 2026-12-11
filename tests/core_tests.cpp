@@ -1,0 +1,555 @@
+#include "core/AsmParser.hpp"
+#include "core/ColorRules.hpp"
+#include "core/CostAnalyzer.hpp"
+#include "core/DirectivesParser.hpp"
+#include "core/LayoutEngine.hpp"
+#include "core/StructXRay.hpp"
+#include "core/TraceHistoryAnalyzer.hpp"
+#include "core/TraceModel.hpp"
+#include "core/VirtualSceneBuilder.hpp"
+
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
+#include <cassert>
+#include <iostream>
+#include <map>
+
+using namespace cviz;
+
+namespace {
+
+GraphNode mkNode(const std::string& addr, int val, const std::string& color = "") {
+    GraphNode n;
+    n.addr = addr;
+    n.type = "Node";
+    n.fields.push_back({"data", std::to_string(val)});
+    if (!color.empty()) {
+        n.fields.push_back({"color", color});
+    }
+    return n;
+}
+
+std::map<std::string, NodeSize> makeSizes(const GraphData& g, const AppSettings& s) {
+    std::map<std::string, NodeSize> out;
+    for (const auto& [addr, node] : g.nodes) {
+        out[addr] = estimateNodeSize(node, s);
+    }
+    return out;
+}
+
+void testBinaryInorderLayout() {
+    GraphData g;
+    g.roots = {"0x2"};
+    g.nodes["0x1"] = mkNode("0x1", 10);
+    g.nodes["0x2"] = mkNode("0x2", 20);
+    g.nodes["0x3"] = mkNode("0x3", 30);
+    g.edges = {
+        {"0x2", "0x1", "left"},
+        {"0x2", "0x3", "right"},
+    };
+
+    AppSettings s;
+    s.layoutMode = LayoutMode::Auto;
+    auto res = LayoutEngine::compute(g, s, makeSizes(g, s));
+    assert(res.effectiveMode == LayoutMode::Binary);
+    assert(res.positions["0x1"].x < res.positions["0x2"].x);
+    assert(res.positions["0x2"].x < res.positions["0x3"].x);
+    assert(res.positions["0x2"].level == 0);
+    assert(res.positions["0x1"].level == 1);
+    assert(res.positions["0x3"].level == 1);
+}
+
+void testDllToBstMorphAndHysteresis() {
+    AppSettings s;
+    s.layoutMode = LayoutMode::Auto;
+
+    GraphData dll;
+    dll.roots = {"0x1"};
+    dll.nodes["0x1"] = mkNode("0x1", 10);
+    dll.nodes["0x2"] = mkNode("0x2", 20);
+    dll.nodes["0x3"] = mkNode("0x3", 30);
+    dll.nodes["0x4"] = mkNode("0x4", 40);
+    dll.edges = {
+        {"0x1", "0x2", "right"},
+        {"0x2", "0x1", "left"},
+        {"0x2", "0x3", "right"},
+        {"0x3", "0x2", "left"},
+        {"0x3", "0x4", "right"},
+        {"0x4", "0x3", "left"},
+    };
+
+    auto r1 = LayoutEngine::compute(dll, s, makeSizes(dll, s));
+    assert(r1.effectiveMode == LayoutMode::Graph);
+    assert(r1.positions["0x1"].y == r1.positions["0x2"].y);
+    assert(r1.positions["0x1"].x < r1.positions["0x2"].x);
+    assert(r1.positions["0x3"].x < r1.positions["0x4"].x);
+
+    GraphData hybrid;
+    hybrid.roots = {"0x2", "0x1"};
+    hybrid.nodes = dll.nodes;
+    hybrid.edges = {
+        {"0x2", "0x1", "left"},
+        {"0x2", "0x3", "right"},
+        {"0x3", "0x2", "left"},
+        {"0x3", "0x4", "right"},
+        {"0x4", "0x3", "left"},
+    };
+    auto r2 = LayoutEngine::compute(hybrid, s, makeSizes(hybrid, s), r1.effectiveMode);
+    assert(r2.effectiveMode == LayoutMode::Binary);
+    assert(r2.positions.size() == 4);
+
+    GraphData partialReverse;
+    partialReverse.roots = {"0x2"};
+    partialReverse.nodes = dll.nodes;
+    partialReverse.edges = {
+        {"0x1", "0x2", "right"},
+        {"0x2", "0x1", "left"},
+        {"0x2", "0x3", "right"},
+        {"0x3", "0x4", "right"},
+    };
+    auto r3 = LayoutEngine::compute(partialReverse, s, makeSizes(partialReverse, s), LayoutMode::Binary);
+    assert(r3.effectiveMode == LayoutMode::Binary);
+
+    GraphData bst;
+    bst.roots = {"0x2"};
+    bst.nodes = dll.nodes;
+    bst.edges = {
+        {"0x2", "0x1", "left"},
+        {"0x2", "0x3", "right"},
+        {"0x3", "0x4", "right"},
+    };
+    auto r4 = LayoutEngine::compute(bst, s, makeSizes(bst, s), r3.effectiveMode);
+    assert(r4.effectiveMode == LayoutMode::Binary);
+    assert(r4.positions["0x1"].x < r4.positions["0x2"].x);
+    assert(r4.positions["0x2"].x < r4.positions["0x3"].x);
+}
+
+void testNaryAndVirtualHeap() {
+    GraphData trie;
+    trie.roots = {"0x1"};
+    trie.nodes["0x1"] = mkNode("0x1", 0);
+    trie.nodes["0x2"] = mkNode("0x2", 1);
+    trie.nodes["0x3"] = mkNode("0x3", 2);
+    trie.edges = {
+        {"0x1", "0x2", "children[0]"},
+        {"0x1", "0x3", "children[2]"},
+    };
+    AppSettings s;
+    auto rTrie = LayoutEngine::compute(trie, s, makeSizes(trie, s));
+    assert(rTrie.effectiveMode == LayoutMode::Nary);
+    assert(rTrie.positions["0x2"].x < rTrie.positions["0x3"].x);
+
+    TraceStep step;
+    step.arrays.push_back({"heap", "main", {"10", "20", "30", "40"}});
+    StackFrame f;
+    f.func = "main";
+    f.locals["size"] = "3";
+    step.stack.push_back(f);
+
+    auto vh = buildVirtualHeapGraph(step);
+    assert(vh.has_value());
+    assert(vh->activeLen == 3);
+    assert(vh->graph.nodes.size() == 3);
+    assert(vh->graph.edges.size() == 2);
+}
+
+void testColorRules() {
+    GraphNode r = mkNode("0x1", 40, "'R'");
+    GraphNode b = mkNode("0x2", 20, "'B'");
+    AppSettings s;
+    auto c1 = evaluateColorRules(r, s.colorRules);
+    auto c2 = evaluateColorRules(b, s.colorRules);
+    assert(c1.has_value() && *c1 == "#ef4444");
+    assert(c2.has_value() && *c2 == "#334155");
+
+    std::vector<ColorRule> numRules = {{"data", ">=", "40", "#10b981"}};
+    assert(evaluateColorRules(r, numRules).has_value());
+    assert(!evaluateColorRules(b, numRules).has_value());
+}
+
+void testDirectivesParser() {
+    const std::string code = R"(
+        // @cviz layout multiarray
+        // @cviz link slots.index -> dense #38bdf8
+        // @cviz link erase -> slots #fbbf24
+        // @cviz color isEnd == 1 #10b981
+        // @cviz primary key
+        // @cviz hide parent, prev
+        int x = 0; // not a directive
+    )";
+    auto parsed = DirectivesParser::parseText(code);
+    assert(parsed.layoutMode == LayoutMode::MultiArray);
+    assert(parsed.primaryField == "key");
+    assert(parsed.hiddenEdges.size() == 2);
+    assert(parsed.colorRules.size() == 1);
+    assert(parsed.indexLinkRules.size() == 2);
+    assert(parsed.indexLinkRules[0].sourceArray == "slots");
+    assert(parsed.indexLinkRules[0].sourceField == "index");
+    assert(parsed.indexLinkRules[0].targetArray == "dense");
+    assert(parsed.indexLinkRules[1].sourceField.empty());
+    assert(parsed.indexLinkRules[1].targetArray == "slots");
+}
+
+void testMilestone2VirtualScenes() {
+    AppSettings s;
+    s.layoutMode = LayoutMode::Auto;
+
+    // 1. Array with i/j index markers
+    {
+        TraceStep st;
+        st.arrays.push_back({"nums", "main", {"5", "2", "9", "1"}});
+        StackFrame f;
+        f.func = "main";
+        f.locals["i"] = "1";
+        f.locals["pivot"] = "3";
+        st.stack.push_back(f);
+
+        auto vs = buildVirtualScene(st, s);
+        assert(vs.has_value() && vs->precomputedLayout.has_value());
+        assert(vs->precomputedLayout->effectiveMode == LayoutMode::Array);
+        assert(vs->pointers["arr:nums:1"].size() == 1);
+        assert(vs->pointers["arr:nums:3"].size() == 1);
+    }
+
+    // 2. Stack with top = 1, capacity = 4 -> slots 2, 3 dimmed
+    {
+        TraceStep st;
+        st.arrays.push_back({"s->array", "main", {"10", "25", "0", "0"}});
+        StackFrame f;
+        f.func = "main";
+        f.locals["top"] = "1";
+        f.locals["capacity"] = "4";
+        st.stack.push_back(f);
+
+        auto vs = buildVirtualScene(st, s);
+        assert(vs.has_value() && vs->precomputedLayout.has_value());
+        assert(vs->precomputedLayout->effectiveMode == LayoutMode::Stack);
+        assert(vs->precomputedLayout->dimmedNodes.contains("stack:s->array:2"));
+        assert(vs->precomputedLayout->dimmedNodes.contains("stack:s->array:3"));
+        assert(!vs->precomputedLayout->dimmedNodes.contains("stack:s->array:1"));
+        assert(vs->precomputedLayout->positions["stack:s->array:3"].y < vs->precomputedLayout->positions["stack:s->array:0"].y);
+    }
+
+    // 3. Circular Queue wrap-around (front=3, rear=1 in cap=4 -> slot 2 is inactive, wrap edge added)
+    {
+        TraceStep st;
+        st.arrays.push_back({"queue", "main", {"40", "50", "0", "30"}});
+        StackFrame f;
+        f.func = "main";
+        f.locals["front"] = "3";
+        f.locals["rear"] = "1";
+        st.stack.push_back(f);
+
+        auto vs = buildVirtualScene(st, s);
+        assert(vs.has_value() && vs->precomputedLayout.has_value());
+        assert(vs->precomputedLayout->effectiveMode == LayoutMode::Queue);
+        assert(vs->precomputedLayout->dimmedNodes.contains("queue:queue:2"));
+        assert(!vs->precomputedLayout->dimmedNodes.contains("queue:queue:0"));
+        assert(!vs->precomputedLayout->dimmedNodes.contains("queue:queue:3"));
+        assert(vs->precomputedLayout->edges.size() == 1);
+        assert(vs->precomputedLayout->edges[0].isIndexLink);
+    }
+
+    // 4. HashTable chaining (buckets[i] -> next)
+    {
+        TraceStep st;
+        st.graph.roots = {"0xA", "0xB"};
+        st.graph.nodes["0xA"] = mkNode("0xA", 11);
+        st.graph.nodes["0xB"] = mkNode("0xB", 21);
+        st.graph.edges.push_back({"0xA", "0xB", "next"});
+        st.pointers["0xA"] = {"main.buckets[1]"};
+
+        auto vs = buildVirtualScene(st, s);
+        assert(vs.has_value() && vs->precomputedLayout.has_value());
+        assert(vs->precomputedLayout->effectiveMode == LayoutMode::HashTable);
+        assert(vs->precomputedLayout->positions.contains("bucket:0"));
+        assert(vs->precomputedLayout->positions.contains("bucket:1"));
+        assert(vs->precomputedLayout->positions["0xA"].x > vs->precomputedLayout->positions["bucket:1"].x);
+        assert(vs->precomputedLayout->positions["0xB"].x > vs->precomputedLayout->positions["0xA"].x);
+    }
+
+    // 5. Grid2D with (r, c) cursor
+    {
+        TraceStep st;
+        GridSlice g;
+        g.name = "grid";
+        g.scope = "main";
+        g.rows = 2;
+        g.cols = 3;
+        g.values = {{"1", "2", "3"}, {"4", "5", "6"}};
+        st.grids.push_back(std::move(g));
+        StackFrame f;
+        f.func = "main";
+        f.locals["r"] = "1";
+        f.locals["c"] = "2";
+        st.stack.push_back(f);
+
+        auto vs = buildVirtualScene(st, s);
+        assert(vs.has_value() && vs->precomputedLayout.has_value());
+        assert(vs->precomputedLayout->effectiveMode == LayoutMode::Grid2D);
+        assert(vs->precomputedLayout->positions.size() == 6);
+        assert(vs->pointers["grid:grid:1:2"].size() == 1);
+    }
+
+    // 6. MultiArray Slot Map (slots.index -> dense, erase -> slots)
+    {
+        TraceStep st;
+        StructArraySlice slots;
+        slots.name = "slots";
+        slots.scope = "main";
+        slots.elementType = "Slot";
+        slots.elements = {
+            {{{"index", "0"}, {"gen", "1"}}},
+            {{{"index", "1"}, {"gen", "2"}}},
+        };
+        st.structArrays.push_back(std::move(slots));
+        st.arrays.push_back({"dense", "main", {"100", "200"}});
+        st.arrays.push_back({"erase", "main", {"0", "1"}});
+
+        AppSettings smSettings = s;
+        smSettings.indexLinkRules = {
+            {"slots", "index", "dense", "#38bdf8"},
+            {"erase", "", "slots", "#fbbf24"},
+        };
+
+        auto vs = buildVirtualScene(st, smSettings);
+        assert(vs.has_value() && vs->precomputedLayout.has_value());
+        assert(vs->precomputedLayout->effectiveMode == LayoutMode::MultiArray);
+        assert(vs->precomputedLayout->positions.size() == 6);
+        assert(vs->precomputedLayout->edges.size() == 4);
+    }
+
+    // 7. Wrapper Stack *s struct (0 edges, 0 nullEdges) + s->array auto-detects vertical Stack!
+    {
+        TraceStep st;
+        GraphNode wrapper;
+        wrapper.addr = "0x404010";
+        wrapper.type = "Stack";
+        wrapper.fields = {{"capacity", "4"}, {"top", "1"}, {"array", "0x404050"}};
+        st.graph.roots = {"0x404010"};
+        st.graph.nodes["0x404010"] = wrapper;
+        st.arrays.push_back({"s->array", "main", {"10", "20", "0", "0"}});
+
+        auto vs = buildVirtualScene(st, s);
+        assert(vs.has_value() && vs->precomputedLayout.has_value());
+        assert(vs->precomputedLayout->effectiveMode == LayoutMode::Stack);
+        assert(vs->precomputedLayout->positions.size() == 4);
+    }
+
+    // 8. Empty tree after Binary mode does NOT hijack to helper array keys[]
+    {
+        TraceStep st;
+        st.arrays.push_back({"keys", "main", {"40", "20", "60"}});
+        auto vs = buildVirtualScene(st, s, LayoutMode::Binary);
+        assert(!vs.has_value());
+    }
+
+    // 9. Wide numbers in Array mode never overlap horizontally
+    {
+        TraceStep st;
+        st.arrays.push_back({"nums", "main", {"-1960487111", "-926298084"}});
+        auto vs = buildVirtualScene(st, s);
+        assert(vs.has_value() && vs->precomputedLayout.has_value());
+        const auto& p0 = vs->precomputedLayout->positions["arr:nums:0"];
+        const auto& p1 = vs->precomputedLayout->positions["arr:nums:1"];
+        assert(p0.x + p0.width < p1.x);
+    }
+}
+
+void testMilestone3CoreAnalyzers() {
+    // 1. AsmParser: handles both llvm-objdump (; comments) and GNU objdump, filters CRT
+    const std::string rawObjdump = R"(
+/tmp/bin: file format elf64-x86-64
+
+Disassembly of section .text:
+
+0000000000401000 <_start>:
+; _start():
+  401000:      endbr64
+
+0000000000401120 <add>:
+; add():
+; /home/dev/demo.c:1
+  401120:      push rbp
+  401121:      mov rbp, rsp
+; /home/dev/demo.c:2 (discriminator 1)
+  401124:      mov eax, dword ptr [rbp - 0x4]
+  401127:      ret
+)";
+    AsmUnit asmUnit = AsmParser::parseObjdump(rawObjdump, {"/home/dev/demo.c"}, "-O0");
+    assert(asmUnit.available);
+    assert(asmUnit.functions.size() == 1);
+    assert(asmUnit.functions[0].name == "add");
+    assert(asmUnit.functions[0].instructions.size() == 4);
+    assert(asmUnit.functions[0].instructions[2].line == 2);
+    auto hitAddr = AsmParser::findByAddress(asmUnit, "0x0000000000401124");
+    assert(hitAddr.has_value() && hitAddr->funcIdx == 0 && hitAddr->insnIdx == 2);
+    auto hitLine = AsmParser::findByLine(asmUnit, "/home/dev/demo.c", 2);
+    assert(hitLine.size() == 2);
+
+    // 2. StructXRay: computes internal + tail padding and optimal field reorder
+    StructLayoutInfo badlyPacked;
+    badlyPacked.name = "BadNode";
+    badlyPacked.totalSize = 24;
+    badlyPacked.alignment = 8;
+    badlyPacked.fields = {
+        {"tag", "char", 0, 1, 1},
+        {"next", "BadNode *", 8, 8, 8},
+        {"flag", "char", 16, 1, 1},
+    };
+    StructXRayAnalysis xray = StructXRay::analyze(badlyPacked);
+    assert(xray.totalSize == 24);
+    assert(xray.fieldBytes == 10);
+    assert(xray.paddingBytes == 14);
+    assert(xray.optimalTotalSize == 16);
+    assert(xray.bytesSaved == 8);
+    assert(xray.optimalOrder[0].name == "next");
+
+    // 3. CostAnalyzer: steps, depth, peak heap, leaks, pointer derefs, line heat
+    TraceResult tr;
+    tr.filePath = "/home/dev/bst.c";
+    tr.sourceLines = {
+        "Node* makeNode(int v) {",
+        "  Node* n = malloc(sizeof(Node));",
+        "  n->data = v;",
+        "  return *(&n);",
+        "}",
+    };
+    TraceStep s1;
+    s1.step = 0; s1.event = "step"; s1.file = "/home/dev/bst.c"; s1.line = 3;
+    StackFrame fr1; fr1.func = "makeNode"; fr1.file = "/home/dev/bst.c"; fr1.line = 3;
+    StackFrame fr2; fr2.func = "main"; fr2.file = "/home/dev/bst.c"; fr2.line = 10;
+    s1.stack.push_back(fr1);
+    s1.stack.push_back(fr2);
+    s1.memory.liveBytes = 24; s1.memory.peakBytes = 24; s1.memory.totalAllocs = 1;
+    TraceStep s2 = s1;
+    s2.step = 1; s2.line = 4;
+    s2.memory.liveBytes = 48; s2.memory.peakBytes = 48; s2.memory.totalAllocs = 2;
+    TraceStep s3;
+    s3.step = 2; s3.event = "exit"; s3.file = "/home/dev/bst.c"; s3.line = 4;
+    s3.memory.liveBytes = 24; s3.memory.peakBytes = 48; s3.memory.totalAllocs = 2; s3.memory.totalFrees = 1;
+    s3.memory.activeLeaks.push_back({"0x405010", 24, "/home/dev/bst.c", 2, 0});
+    tr.steps = {s1, s2, s3};
+
+    CostSummary cs = CostAnalyzer::analyze(tr);
+    assert(cs.totalSteps == 2);
+    assert(cs.maxStackDepth == 2);
+    assert(cs.peakHeapBytes == 48);
+    assert(cs.leakedCount == 1);
+    assert(cs.leakedBytes == 24);
+    assert(cs.estPointerDerefs == 2); // line 3: n->data (1), line 4: *(&n) (1)
+    assert(cs.hotLines.size() == 2);
+    assert(CostAnalyzer::countPointerDerefsInLine("Node *p = a * b; /* p->next */") == 0);
+    assert(CostAnalyzer::countPointerDerefsInLine("cur = cur->left->right;") == 2);
+}
+
+void testTier1TraceHistoryAnalyzer() {
+    AppSettings s;
+
+    // 1. Heap node lifecycle + address reuse isolation
+    TraceResult tr;
+    tr.filePath = "/home/dev/list.c";
+    TraceStep t0;
+    t0.step = 0; t0.file = "/home/dev/list.c"; t0.line = 10;
+    t0.graph.roots = {"0x405010"};
+    t0.graph.nodes["0x405010"] = mkNode("0x405010", 1);
+
+    TraceStep t1 = t0;
+    t1.step = 1; t1.line = 12;
+    t1.graph.nodes["0x405020"] = mkNode("0x405020", 10);
+    t1.graph.edges.push_back({"0x405010", "0x405020", "next"});
+    t1.memory.activeLeaks.push_back({"0x405020", 16, "/home/dev/list.c", 11, 1});
+
+    TraceStep t2 = t1;
+    t2.step = 2; t2.line = 15;
+    t2.graph.nodes["0x405020"] = mkNode("0x405020", 42); // value changed 10 -> 42
+
+    TraceStep t3 = t0; // 0x405020 freed at step 3
+    t3.step = 3; t3.line = 18;
+
+    TraceStep t4 = t0; // address 0x405020 reused by a completely new malloc at step 4
+    t4.step = 4; t4.line = 22;
+    t4.graph.nodes["0x405020"] = mkNode("0x405020", 999);
+    t4.graph.edges.push_back({"0x405010", "0x405020", "next"});
+    t4.memory.activeLeaks.push_back({"0x405020", 16, "/home/dev/list.c", 22, 4});
+
+    tr.steps = {t0, t1, t2, t3, t4};
+
+    auto hFirst = TraceHistoryAnalyzer::analyzeNodeHistory(tr, s, "0x405020", 2);
+    assert(hFirst.has_value());
+    assert(hFirst->allocStep == 1);
+    assert(hFirst->allocLine == 11);
+    assert(hFirst->freeStep == 3);
+    assert(hFirst->markers.size() == 3); // Alloc(1), Mutation(2), Free(3)
+    assert(hFirst->markers[0].kind == TimelineMarkerKind::Alloc);
+    assert(hFirst->markers[1].kind == TimelineMarkerKind::Mutation);
+    assert(hFirst->markers[2].kind == TimelineMarkerKind::Free);
+
+    auto hReused = TraceHistoryAnalyzer::analyzeNodeHistory(tr, s, "0x405020", 4);
+    assert(hReused.has_value());
+    assert(hReused->allocStep == 4);
+    assert(hReused->freeStep == -1);
+    assert(hReused->markers.size() == 1);
+
+    // 2. Virtual array bucket lifecycle across steps
+    TraceResult arrTr;
+    TraceStep a0; a0.step = 0; a0.arrays.push_back({"nums", "main", {"5", "10", "20"}});
+    TraceStep a1; a1.step = 1; a1.arrays.push_back({"nums", "main", {"5", "77", "20"}});
+    arrTr.steps = {a0, a1};
+    auto hArr = TraceHistoryAnalyzer::analyzeNodeHistory(arrTr, s, "arr:nums:1", 1);
+    assert(hArr.has_value());
+    assert(hArr->allocStep == 0);
+    assert(hArr->changeSteps.size() == 2); // step 0 (alloc), step 1 (10 -> 77)
+
+    // 3. Shortest root path + direct incoming/outgoing + 2-cycle safety
+    GraphData bst;
+    bst.roots = {"0x1"};
+    bst.nodes["0x1"] = mkNode("0x1", 50);
+    bst.nodes["0x2"] = mkNode("0x2", 25);
+    bst.nodes["0x3"] = mkNode("0x3", 75);
+    bst.nodes["0x4"] = mkNode("0x4", 10);
+    bst.nodes["0x5"] = mkNode("0x5", 90);
+    bst.edges = {
+        {"0x1", "0x2", "left"},
+        {"0x1", "0x3", "right"},
+        {"0x2", "0x4", "left"},
+        {"0x4", "0x2", "prev"}, // 2-cycle back-link
+        {"0x3", "0x5", "right"},
+    };
+    LayoutResult layout = LayoutEngine::compute(bst, s, makeSizes(bst, s));
+    SelectionHighlight hl = TraceHistoryAnalyzer::computeNodeHighlight(bst, layout, "0x4");
+    assert(hl.presentInCurrentStep);
+    assert(hl.brightNodes.contains("0x1"));
+    assert(hl.brightNodes.contains("0x2"));
+    assert(hl.brightNodes.contains("0x4"));
+    assert(!hl.brightNodes.contains("0x3"));
+    assert(!hl.brightNodes.contains("0x5"));
+    assert(hl.pathEdgeKeys.contains(TraceHistoryAnalyzer::edgeKeyString("0x1", "left", "0x2")));
+    assert(hl.pathEdgeKeys.contains(TraceHistoryAnalyzer::edgeKeyString("0x2", "left", "0x4")));
+    assert(hl.directEdgeKeys.contains(TraceHistoryAnalyzer::edgeKeyString("0x4", "prev", "0x2")));
+
+    // Absent node stops dimming
+    SelectionHighlight absentHl = TraceHistoryAnalyzer::computeNodeHighlight(bst, layout, "0xdead");
+    assert(!absentHl.presentInCurrentStep);
+
+    // 4. Edge rewire history
+    EdgeHistory eh = TraceHistoryAnalyzer::analyzeEdgeHistory(tr, s, "0x405010", "next", "0x405020", 2);
+    assert(eh.lastWiredStep == 1);
+    assert(eh.rewireSteps.size() == 3); // step 1 wired, step 3 -> NULL, step 4 rewired
+}
+
+} // namespace
+
+int main() {
+    testBinaryInorderLayout();
+    testDllToBstMorphAndHysteresis();
+    testNaryAndVirtualHeap();
+    testColorRules();
+    testDirectivesParser();
+    testMilestone2VirtualScenes();
+    testMilestone3CoreAnalyzers();
+    testTier1TraceHistoryAnalyzer();
+    std::cout << "All core_tests passed!\n";
+    return 0;
+}

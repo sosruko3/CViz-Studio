@@ -1,0 +1,751 @@
+#include "ui/WorldCanvasView.hpp"
+#include "ui/ThemeColor.hpp"
+
+#include <QMouseEvent>
+#include <QPainter>
+#include <QResizeEvent>
+#include <QScrollBar>
+#include <QShowEvent>
+#include <QVBoxLayout>
+#include <QWheelEvent>
+#include <algorithm>
+#include <cmath>
+
+namespace cviz {
+
+WorldCanvasView::WorldCanvasView(QWidget* parent)
+    : QGraphicsView(parent) {
+    setScene(&scene_);
+    scene_.setSceneRect(-25000, -25000, 50000, 50000);
+
+    setRenderHint(QPainter::Antialiasing, true);
+    setRenderHint(QPainter::TextAntialiasing, true);
+    setTransformationAnchor(QGraphicsView::NoAnchor);
+    setResizeAnchor(QGraphicsView::AnchorViewCenter);
+    setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    setViewportUpdateMode(QGraphicsView::SmartViewportUpdate);
+    setCursor(Qt::ArrowCursor);
+
+    resizeDebounce_.setSingleShot(true);
+    resizeDebounce_.setInterval(120);
+    connect(&resizeDebounce_, &QTimer::timeout, this, [this]() {
+        if (!autoFitEnabled_ || activeIslandId_.isEmpty()) return;
+        fitActiveIsland(true);
+    });
+
+    camAnim_.setDuration(260);
+    camAnim_.setStartValue(0.0);
+    camAnim_.setEndValue(1.0);
+    camAnim_.setEasingCurve(QEasingCurve::OutCubic);
+    connect(&camAnim_, &QVariantAnimation::valueChanged, this, [this](const QVariant& val) {
+        const qreal t = val.toReal();
+        const qreal ratio = std::max<qreal>(0.01, camTargetScale_) / std::max<qreal>(0.01, camStartScale_);
+        const qreal s = camStartScale_ * std::pow(ratio, t);
+        const QPointF c = camStartCenter_ + (camTargetCenter_ - camStartCenter_) * t;
+        applyCamera(s, c);
+    });
+    connect(&camAnim_, &QVariantAnimation::finished, this, [this]() {
+        if (camTargetScale_ > 0.0) {
+            applyCamera(camTargetScale_, camTargetCenter_);
+        }
+    });
+
+    selectionHud_ = new CanvasSelectionHud(this);
+    selectionHud_->move(12, 12);
+
+    wings_ = new WingOverlayManager(this, this);
+    connect(wings_, &WingOverlayManager::wingStateChanged, this, [this](const WingLayoutState&) {
+        updateInactiveDimming();
+        repositionOverlays();
+    });
+    connect(wings_->actionStrip(), &IslandActionStrip::stripSizeChanged, this, &WorldCanvasView::repositionOverlays);
+    connect(wings_, &WingOverlayManager::wingVisibilityAutoPanRequested, this, &WorldCanvasView::autoPanForWingChange);
+
+    minimap_ = new WorldMinimapWidget(viewport());
+    minimap_->hide();
+    connect(minimap_, &WorldMinimapWidget::islandActivated, this, &WorldCanvasView::minimapIslandActivated);
+    connect(minimap_, &WorldMinimapWidget::cameraPanRequested, this, [this](const QPointF& scenePt) {
+        autoFitEnabled_ = false;
+        camAnim_.stop();
+        applyCamera(transform().m11(), scenePt);
+    });
+
+    backToContentBtn_ = new QPushButton(viewport());
+    backToContentBtn_->setObjectName("BackToContentPill");
+    backToContentBtn_->setCursor(Qt::PointingHandCursor);
+    backToContentBtn_->hide();
+    connect(backToContentBtn_, &QPushButton::clicked, this, [this]() {
+        if (!voidReturnTargetId_.isEmpty()) {
+            emit backToContentRequested(voidReturnTargetId_);
+        }
+    });
+
+    emptyOverlay_ = new QWidget(this);
+    emptyOverlay_->setAttribute(Qt::WA_TransparentForMouseEvents);
+    auto* lay = new QVBoxLayout(emptyOverlay_);
+    lay->setAlignment(Qt::AlignCenter);
+    emptyTitle_ = new QLabel(emptyOverlay_);
+    emptyTitle_->setAlignment(Qt::AlignCenter);
+    emptyTitle_->setStyleSheet("font-size: 15px; font-weight: 600;");
+    emptySub_ = new QLabel(emptyOverlay_);
+    emptySub_->setAlignment(Qt::AlignCenter);
+    emptySub_->setWordWrap(true);
+    emptySub_->setMaximumWidth(380);
+    lay->addWidget(emptyTitle_);
+    lay->addWidget(emptySub_);
+    emptyOverlay_->hide();
+}
+
+DsIslandItem* WorldCanvasView::addOrGetIsland(const QString& id, const QString& title, const QString& targetPath) {
+    if (auto* existing = islands_.value(id, nullptr)) {
+        existing->setTitle(title);
+        existing->setTargetPath(targetPath);
+        return existing;
+    }
+    auto* item = new DsIslandItem(id);
+    item->setTitle(title);
+    item->setTargetPath(targetPath);
+    item->setTheme(theme_);
+    item->setInteriorOpacityPercent(islandOpacityPercent_);
+    scene_.addItem(item);
+    islands_.insert(id, item);
+    if (!minimapColorSlots_.contains(id)) {
+        minimapColorSlots_.insert(id, nextColorSlot_++);
+    }
+
+    connect(item, &DsIslandItem::selected, this, [this](const QString& iid) {
+        if (iid != activeIslandId_) {
+            setActiveIsland(iid);
+            emit islandSelected(iid);
+        }
+    });
+    connect(item, &DsIslandItem::focusRequested, this, [this](const QString& iid) {
+        setActiveIsland(iid);
+        fitActiveIsland(true);
+    });
+    connect(item, &DsIslandItem::unpinRequested, this, &WorldCanvasView::islandUnpinRequested);
+    connect(item, &DsIslandItem::geometryChanged, this, [this](const QString&) {
+        repositionOverlays();
+        emit worldGeometryChanged();
+    });
+    connect(item, &DsIslandItem::visualGeometryChanged, this, [this](const QString& iid) {
+        if (iid == activeIslandId_) repositionOverlays();
+    });
+    connect(item, &DsIslandItem::nodeClicked, this, [this](const QString& iid, const QString& addr, const QString& sname) {
+        pressedOnInteractiveItem_ = true;
+        emit nodeClicked(iid, addr, sname);
+    });
+    connect(item, &DsIslandItem::nodeDoubleClicked, this, [this](const QString& iid, const QString& addr) {
+        pressedOnInteractiveItem_ = true;
+        emit nodeDoubleClicked(iid, addr);
+    });
+    connect(item, &DsIslandItem::edgeClicked, this, [this](const QString& iid, const QString& from, const QString& label, const QString& to) {
+        pressedOnInteractiveItem_ = true;
+        emit edgeClicked(iid, from, label, to);
+    });
+    connect(item, &DsIslandItem::edgeDoubleClicked, this, [this](const QString& iid, const QString& from, const QString& label, const QString& to) {
+        pressedOnInteractiveItem_ = true;
+        emit edgeDoubleClicked(iid, from, label, to);
+    });
+    connect(item, &DsIslandItem::selectionCleared, this, [this](const QString& iid) {
+        pressedOnInteractiveItem_ = true;
+        emit selectionCleared(iid);
+    });
+
+    refreshIslandFrames();
+    return item;
+}
+
+DsIslandItem* WorldCanvasView::island(const QString& id) const {
+    return islands_.value(id, nullptr);
+}
+
+void WorldCanvasView::removeIsland(const QString& id) {
+    auto* item = islands_.take(id);
+    if (!item) return;
+    minimapColorSlots_.remove(id);
+    scene_.removeItem(item);
+    delete item;
+    if (activeIslandId_ == id) activeIslandId_.clear();
+    if (lastFocusedIslandId_ == id) {
+        lastFocusedIslandId_ = islands_.isEmpty() ? QString() : islands_.keys().first();
+    }
+    refreshIslandFrames();
+    repositionOverlays();
+}
+
+void WorldCanvasView::clearIslands() {
+    camAnim_.stop();
+    for (auto* it : islands_) {
+        scene_.removeItem(it);
+        delete it;
+    }
+    islands_.clear();
+    minimapColorSlots_.clear();
+    nextColorSlot_ = 0;
+    activeIslandId_.clear();
+    lastFocusedIslandId_.clear();
+    hideOverlayMessage();
+    repositionOverlays();
+}
+
+void WorldCanvasView::setActiveIsland(const QString& id) {
+    activeIslandId_ = id;
+    if (!id.isEmpty() && islands_.contains(id)) {
+        lastFocusedIslandId_ = id;
+    }
+    for (auto it = islands_.begin(); it != islands_.end(); ++it) {
+        it.value()->setActive(!id.isEmpty() && it.key() == id);
+    }
+    updateInactiveDimming();
+    repositionOverlays();
+}
+
+void WorldCanvasView::setLastFocusedIslandId(const QString& id) {
+    if (islands_.contains(id)) {
+        lastFocusedIslandId_ = id;
+        repositionOverlays();
+    }
+}
+
+void WorldCanvasView::setMinimapEnabled(bool enabled) {
+    if (minimapEnabled_ == enabled) return;
+    minimapEnabled_ = enabled;
+    repositionOverlays();
+}
+
+void WorldCanvasView::refreshIslandFrames() {
+    const bool unpinnable = islands_.size() > 1;
+    for (auto* it : islands_) {
+        it->setUnpinnable(unpinnable);
+    }
+}
+
+void WorldCanvasView::updateInactiveDimming() {
+    const bool dimInactive = wings_ && wings_->isAnyWingOpen() && islands_.size() > 1;
+    for (auto* it : islands_) {
+        it->setInactiveDimmed(dimInactive);
+    }
+}
+
+void WorldCanvasView::repositionOverlays() {
+    if (wings_) {
+        wings_->reposition(activeIslandId_.isEmpty() ? nullptr : islands_.value(activeIslandId_, nullptr));
+    }
+    updateVoidPillAndMinimap();
+}
+
+void WorldCanvasView::updateVoidPillAndMinimap() {
+    const QRect vp = viewport()->rect();
+    if (vp.width() <= 0 || vp.height() <= 0) return;
+
+    if (minimap_) {
+        const bool showMini = minimapEnabled_ && activeIslandId_.isEmpty() && !islands_.isEmpty();
+        if (showMini) {
+            QVector<MinimapIslandEntry> entries;
+            entries.reserve(islands_.size());
+            for (auto it = islands_.cbegin(); it != islands_.cend(); ++it) {
+                const DsIslandItem* item = it.value();
+                if (!item) continue;
+                entries.push_back(MinimapIslandEntry{
+                    item->islandId(),
+                    item->title(),
+                    item->isFramed() ? item->frameRectScene() : item->mapRectToScene(item->contentBoundsRect()),
+                    item->stepCount(),
+                    minimapColorSlots_.value(item->islandId(), 0),
+                    item->islandId() == lastFocusedIslandId_,
+                });
+            }
+            minimap_->updateSnapshot(entries, currentCameraRect());
+            minimap_->move(std::max(10, vp.width() - minimap_->width() - 14),
+                           std::max(10, vp.height() - minimap_->height() - 14));
+            minimap_->show();
+            minimap_->raise();
+        } else {
+            minimap_->hide();
+        }
+    }
+
+    if (backToContentBtn_) {
+        if (islands_.isEmpty()) {
+            backToContentBtn_->hide();
+            return;
+        }
+        const QRectF visibleScene = currentCameraRect();
+        bool anyVisible = false;
+        DsIslandItem* nearest = nullptr;
+        qreal bestDistSq = 0.0;
+        const QPointF camCenter = visibleScene.center();
+
+        for (auto* item : islands_) {
+            if (!item) continue;
+            const QRectF r = item->isFramed() ? item->frameRectScene() : item->mapRectToScene(item->contentBoundsRect());
+            if (r.intersects(visibleScene)) {
+                anyVisible = true;
+                break;
+            }
+            const QPointF d = r.center() - camCenter;
+            const qreal distSq = d.x() * d.x() + d.y() * d.y();
+            if (!nearest || distSq < bestDistSq) {
+                nearest = item;
+                bestDistSq = distSq;
+            }
+        }
+
+        if (!anyVisible && nearest) {
+            DsIslandItem* target = nullptr;
+            if (!activeIslandId_.isEmpty()) target = islands_.value(activeIslandId_, nullptr);
+            if (!target && !lastFocusedIslandId_.isEmpty()) target = islands_.value(lastFocusedIslandId_, nullptr);
+            if (!target) target = nearest;
+
+            voidReturnTargetId_ = target->islandId();
+            backToContentBtn_->setText(QString("↩ Back to %1").arg(target->title()));
+            backToContentBtn_->adjustSize();
+            const int bx = std::max(12, (vp.width() - backToContentBtn_->width()) / 2);
+            const int by = std::max(12, vp.height() - backToContentBtn_->height() - 22);
+            backToContentBtn_->move(bx, by);
+            backToContentBtn_->show();
+            backToContentBtn_->raise();
+        } else {
+            voidReturnTargetId_.clear();
+            backToContentBtn_->hide();
+        }
+    }
+}
+
+void WorldCanvasView::positionCornerHuds() {
+    if (selectionHud_) {
+        selectionHud_->setMaximumWidth(std::max(240, std::min(560, width() - 24)));
+        selectionHud_->move(12, 12);
+        selectionHud_->raise();
+    }
+}
+
+QPointF WorldCanvasView::suggestNextIslandPos() const {
+    if (islands_.isEmpty()) return {0.0, 0.0};
+    qreal maxRight = 0.0;
+    qreal topY = 0.0;
+    bool first = true;
+    for (auto* it : islands_) {
+        const QRectF r = it->frameRectScene();
+        if (first || r.right() > maxRight) {
+            maxRight = r.right();
+            topY = r.top();
+            first = false;
+        }
+    }
+    return {maxRight + 110.0, topY};
+}
+
+void WorldCanvasView::setTheme(const Theme& theme) {
+    theme_ = theme;
+    for (auto* it : islands_) {
+        it->setTheme(theme);
+    }
+    if (selectionHud_) {
+        selectionHud_->setTheme(theme);
+    }
+    if (wings_) {
+        wings_->applyTheme(theme);
+    }
+    if (minimap_) {
+        minimap_->setTheme(theme);
+    }
+    viewport()->update();
+}
+
+void WorldCanvasView::setIslandOpacityPercent(int percent) {
+    islandOpacityPercent_ = std::clamp(percent, 0, 100);
+    for (auto* it : islands_) {
+        it->setInteriorOpacityPercent(islandOpacityPercent_);
+    }
+}
+
+void WorldCanvasView::drawBackground(QPainter* painter, const QRectF& rect) {
+    painter->fillRect(rect, themeColor(theme_, "canvasBg", QColor("#090d16")));
+
+    const qreal gridSize = 48.0;
+    const QColor gridCol = themeColor(theme_, "canvasGrid", QColor("#162033"));
+    painter->setPen(QPen(gridCol, 1.0));
+
+    const qreal left = std::floor(rect.left() / gridSize) * gridSize;
+    const qreal top = std::floor(rect.top() / gridSize) * gridSize;
+    for (qreal x = left; x < rect.right(); x += gridSize) {
+        painter->drawLine(QPointF(x, rect.top()), QPointF(x, rect.bottom()));
+    }
+    for (qreal y = top; y < rect.bottom(); y += gridSize) {
+        painter->drawLine(QPointF(rect.left(), y), QPointF(rect.right(), y));
+    }
+}
+
+void WorldCanvasView::showOverlayMessage(const QString& title, const QString& subtitle, bool isError) {
+    emptyTitle_->setText(title);
+    emptySub_->setText(subtitle);
+    const QColor tCol = isError ? themeColor(theme_, "red", QColor("#ef4444")) : themeColor(theme_, "text0");
+    emptyTitle_->setStyleSheet(QString("font-size: 15px; font-weight: 700; color: %1;").arg(tCol.name()));
+    emptySub_->setStyleSheet(QString("font-size: 12px; color: %1;").arg(themeColor(theme_, "text2").name()));
+    emptyOverlay_->setGeometry(rect());
+    emptyOverlay_->show();
+}
+
+void WorldCanvasView::hideOverlayMessage() {
+    emptyOverlay_->hide();
+}
+
+void WorldCanvasView::renderActiveState(
+    const QString& islandId,
+    const TraceStep* step,
+    const TraceStep* prevStep,
+    const AppSettings& settings,
+    const CompileError* compileError,
+    bool isNewTrace
+) {
+    DsIslandItem* isl = islands_.value(islandId, nullptr);
+    if (!isl) return;
+
+    refreshIslandFrames();
+    const bool singleMode = (islands_.size() <= 1);
+
+    if (isNewTrace && singleMode) {
+        hasFittedTrace_ = false;
+        autoFitEnabled_ = true;
+        lastBoundsKey_.clear();
+    }
+
+    if (compileError) {
+        isl->clearScene();
+        hideOverlayMessage();
+        repositionOverlays();
+        return;
+    }
+
+    isl->applyStep(step, prevStep, settings, !isNewTrace);
+    hideOverlayMessage();
+
+    if (singleMode && !hasFittedTrace_) {
+        hasFittedTrace_ = true;
+        fitActiveIsland(false);
+    }
+    repositionOverlays();
+}
+
+void WorldCanvasView::renderIslandSnapshot(
+    const QString& islandId,
+    const TraceStep* step,
+    const AppSettings& settings,
+    bool hasError
+) {
+    DsIslandItem* isl = islands_.value(islandId, nullptr);
+    if (!isl) return;
+    refreshIslandFrames();
+    if (hasError || !step) {
+        isl->clearScene();
+    } else {
+        isl->applyStep(step, nullptr, settings, false);
+    }
+}
+
+void WorldCanvasView::applyCamera(qreal scale, const QPointF& sceneCenter) {
+    const qreal clamped = std::clamp(scale, 0.15, 3.0);
+    setTransform(QTransform::fromScale(clamped, clamped));
+    centerOn(sceneCenter);
+    repositionOverlays();
+}
+
+void WorldCanvasView::animateCameraTo(qreal targetScale, const QPointF& targetCenter, bool smooth) {
+    const qreal clampedScale = std::clamp(targetScale, 0.15, 3.0);
+    camAnim_.stop();
+    if (!smooth) {
+        applyCamera(clampedScale, targetCenter);
+        return;
+    }
+    camStartScale_ = std::max<qreal>(0.15, transform().m11());
+    camStartCenter_ = currentCameraRect().center();
+    camTargetScale_ = clampedScale;
+    camTargetCenter_ = targetCenter;
+    camAnim_.start();
+}
+
+QPointF WorldCanvasView::computeBalancedSceneCenter(const QRectF& cardSceneRect, qreal scale) const {
+    const QRect vp = viewport()->rect();
+    const QRect safeVp = vp.adjusted(8, 8, -8, -8);
+    const qreal s = std::max<qreal>(0.15, scale);
+    const qreal cardW = cardSceneRect.width() * s;
+    const qreal cardH = cardSceneRect.height() * s;
+
+    qreal desiredCardCx = safeVp.center().x();
+    qreal desiredCardCy = safeVp.center().y();
+
+    if (wings_) {
+        const QRect hypoCard(0, 0, qRound(cardW), qRound(cardH));
+        const QRect hypoUnion = wings_->computeOpenUnionRect(hypoCard);
+        const qreal offX = hypoUnion.center().x() - hypoCard.center().x();
+        const qreal offY = hypoUnion.center().y() - hypoCard.center().y();
+        desiredCardCx = safeVp.center().x() - offX;
+        desiredCardCy = safeVp.center().y() - offY;
+    }
+
+    if (cardW <= safeVp.width()) {
+        desiredCardCx = std::clamp(desiredCardCx, safeVp.left() + cardW * 0.5, safeVp.right() - cardW * 0.5);
+    } else {
+        desiredCardCx = safeVp.center().x();
+    }
+    if (cardH <= safeVp.height()) {
+        desiredCardCy = std::clamp(desiredCardCy, safeVp.top() + cardH * 0.5, safeVp.bottom() - cardH * 0.5);
+    } else {
+        desiredCardCy = safeVp.center().y();
+    }
+
+    return QPointF(
+        cardSceneRect.center().x() + (vp.width() * 0.5 - desiredCardCx) / s,
+        cardSceneRect.center().y() + (vp.height() * 0.5 - desiredCardCy) / s
+    );
+}
+
+void WorldCanvasView::fitRect(const QRectF& targetRect, bool smooth) {
+    if (targetRect.isEmpty() || viewport()->width() <= 0 || viewport()->height() <= 0) return;
+    const QRectF padded = targetRect.adjusted(-64.0, -64.0, 64.0, 64.0);
+    const qreal sx = viewport()->width() / padded.width();
+    const qreal sy = viewport()->height() / padded.height();
+    const qreal targetScale = std::clamp(std::min(sx, sy), 0.15, 1.0);
+    animateCameraTo(targetScale, padded.center(), smooth);
+}
+
+void WorldCanvasView::fitRectWithMargins(const QRectF& cardSceneRect, const QMargins& marginsPx, bool smooth) {
+    if (cardSceneRect.isEmpty() || viewport()->width() <= 0 || viewport()->height() <= 0) return;
+
+    const QRect vp = viewport()->rect();
+    const QRect safeVp = vp.adjusted(8, 8, -8, -8);
+    const qreal availW = std::max(260.0, static_cast<qreal>(safeVp.width() - marginsPx.left() - marginsPx.right()));
+    const qreal availH = std::max(200.0, static_cast<qreal>(safeVp.height() - marginsPx.top() - marginsPx.bottom()));
+
+    // Fill optimal space cleanly between open flanks (soft 1.15x ceiling keeps HiDPI chrome crisp)
+    const qreal rawScale = std::min(availW / cardSceneRect.width(), availH / cardSceneRect.height());
+    const qreal targetScale = std::clamp(rawScale, 0.45, 1.15);
+
+    animateCameraTo(targetScale, computeBalancedSceneCenter(cardSceneRect, targetScale), smooth);
+}
+
+void WorldCanvasView::fitActiveIsland(bool smooth) {
+    autoFitEnabled_ = true;
+    const QString targetId = activeIslandId_.isEmpty() ? lastFocusedIslandId_ : activeIslandId_;
+    DsIslandItem* isl = islands_.value(targetId, nullptr);
+    if (!isl && !islands_.isEmpty()) isl = islands_.first();
+    if (!isl) return;
+    if (!isVisible()) {
+        pendingFitActive_ = true;
+        return;
+    }
+    pendingFitActive_ = false;
+    const QRectF r = isl->frameRectScene();
+    if (wings_) {
+        fitRectWithMargins(r, wings_->computeWingsMarginsPx(), smooth);
+    } else {
+        fitRect(r, smooth);
+    }
+}
+
+void WorldCanvasView::autoPanForWingChange(int /*wingIndex*/, bool opened) {
+    if (activeIslandId_.isEmpty()) return;
+    DsIslandItem* isl = islands_.value(activeIslandId_, nullptr);
+    if (!isl || !wings_ || !isVisible()) return;
+
+    const QRectF cardScene = isl->frameRectScene();
+    const QRect vp = viewport()->rect();
+    const QRect safeVp = vp.adjusted(8, 8, -8, -8);
+    const qreal curScale = std::clamp(transform().m11(), 0.45, 3.0);
+
+    if (!opened) {
+        // Gentle pan-only re-center when closing a wing (keep user's exact zoom)
+        animateCameraTo(curScale, computeBalancedSceneCenter(cardScene, curScale), true);
+        return;
+    }
+
+    const QRect cardPx = mapFromScene(cardScene).boundingRect();
+    const QRect unionPx = wings_->computeOpenUnionRect(cardPx);
+    if (safeVp.contains(unionPx)) {
+        return; // Already cleanly visible: zero camera jump
+    }
+
+    // Check if union fits at curScale; only scale down (never zoom in above curScale)
+    const QMargins m = wings_->computeWingsMarginsPx();
+    const qreal availW = std::max(260.0, static_cast<qreal>(safeVp.width() - m.left() - m.right()));
+    const qreal availH = std::max(200.0, static_cast<qreal>(safeVp.height() - m.top() - m.bottom()));
+    const qreal fitScale = std::clamp(
+        std::min(availW / cardScene.width(), availH / cardScene.height()),
+        0.45,
+        std::min<qreal>(curScale, 1.15)
+    );
+    const qreal s = (unionPx.width() <= safeVp.width() && unionPx.height() <= safeVp.height()) ? curScale : fitScale;
+    animateCameraTo(s, computeBalancedSceneCenter(cardScene, s), true);
+}
+
+void WorldCanvasView::toggleExpandActiveIsland() {
+    DsIslandItem* isl = islands_.value(activeIslandId_, nullptr);
+    if (!isl) return;
+    if (isl->isExpanded()) {
+        isl->setExpandedFrame(false);
+        repositionOverlays();
+        return;
+    }
+    const QMargins m = wings_ ? wings_->computeWingsMarginsPx() : QMargins(24, 48, 24, 56);
+    const qreal s = std::max(0.42, transform().m11());
+    const qreal targetPxW = std::max(380.0, viewport()->width() - m.left() - m.right() - 28.0);
+    const qreal targetPxH = std::max(280.0, viewport()->height() - m.top() - m.bottom() - 28.0);
+    isl->setExpandedFrame(true, QSizeF(targetPxW / s, targetPxH / s));
+    fitActiveIsland(true);
+}
+
+QRectF WorldCanvasView::currentCameraRect() const {
+    return mapToScene(viewport()->rect()).boundingRect();
+}
+
+void WorldCanvasView::setCameraRect(const QRectF& rect) {
+    if (rect.isEmpty() || viewport()->width() <= 0 || viewport()->height() <= 0) return;
+    autoFitEnabled_ = false;
+    camAnim_.stop();
+    const qreal sx = viewport()->width() / rect.width();
+    const qreal sy = viewport()->height() / rect.height();
+    applyCamera(std::min(sx, sy), rect.center());
+}
+
+void WorldCanvasView::wheelEvent(QWheelEvent* event) {
+    qreal delta = event->angleDelta().y();
+    if (delta == 0.0) delta = event->angleDelta().x();
+    if (delta == 0.0) {
+        event->ignore();
+        return;
+    }
+
+    const bool forceWorldZoom = (event->modifiers() & Qt::ControlModifier) != 0;
+    if (!forceWorldZoom && !activeIslandId_.isEmpty()) {
+        if (DsIslandItem* activeIsl = islands_.value(activeIslandId_, nullptr)) {
+            const QPointF scenePos = mapToScene(event->position().toPoint());
+            const QPointF localPos = activeIsl->mapFromScene(scenePos);
+            if (activeIsl->isContentPointInside(localPos)) {
+                const qreal factor = (delta > 0.0) ? 1.15 : (1.0 / 1.15);
+                activeIsl->zoomContentAround(factor, localPos);
+                event->accept();
+                return;
+            }
+        }
+    }
+
+    autoFitEnabled_ = false;
+    camAnim_.stop();
+
+    const qreal factor = (delta > 0.0) ? 1.12 : (1.0 / 1.12);
+    const qreal currentScale = transform().m11();
+    const qreal nextScale = std::clamp(currentScale * factor, 0.15, 3.0);
+
+    const QPointF cursorViewPos = event->position();
+    const QPointF sceneBefore = mapToScene(cursorViewPos.toPoint());
+
+    setTransform(QTransform::fromScale(nextScale, nextScale));
+
+    const QPointF newViewPos = mapFromScene(sceneBefore);
+    const QPointF viewDelta = newViewPos - cursorViewPos;
+    horizontalScrollBar()->setValue(horizontalScrollBar()->value() + qRound(viewDelta.x()));
+    verticalScrollBar()->setValue(verticalScrollBar()->value() + qRound(viewDelta.y()));
+
+    // Auto-unfocus into World Explore mode (hides wings & opens Minimap) when zooming out past 0.65x
+    if (delta < 0.0 && !activeIslandId_.isEmpty() && nextScale < 0.65) {
+        emit zoomedOutUnfocusRequested();
+    } else {
+        repositionOverlays();
+    }
+    event->accept();
+}
+
+void WorldCanvasView::mousePressEvent(QMouseEvent* event) {
+    pressedOnInteractiveItem_ = false;
+    if (event->button() == Qt::MiddleButton) {
+        panning_ = true;
+        panStart_ = event->pos();
+        panStartScroll_ = QPoint(horizontalScrollBar()->value(), verticalScrollBar()->value());
+        setCursor(Qt::ClosedHandCursor);
+        event->accept();
+        return;
+    }
+
+    // Let framed islands handle titlebar drag / scale grip / close button first
+    QGraphicsView::mousePressEvent(event);
+    if (event->isAccepted()) return;
+
+    if (event->button() == Qt::LeftButton) {
+        panning_ = true;
+        panStart_ = event->pos();
+        panStartScroll_ = QPoint(horizontalScrollBar()->value(), verticalScrollBar()->value());
+        setCursor(Qt::ClosedHandCursor);
+        event->accept();
+    }
+}
+
+void WorldCanvasView::mouseMoveEvent(QMouseEvent* event) {
+    if (panning_) {
+        const QPoint delta = event->pos() - panStart_;
+        if (delta.manhattanLength() > 3) {
+            autoFitEnabled_ = false;
+            camAnim_.stop();
+        }
+        horizontalScrollBar()->setValue(panStartScroll_.x() - delta.x());
+        verticalScrollBar()->setValue(panStartScroll_.y() - delta.y());
+        repositionOverlays();
+        event->accept();
+        return;
+    }
+    QGraphicsView::mouseMoveEvent(event);
+}
+
+void WorldCanvasView::mouseReleaseEvent(QMouseEvent* event) {
+    if (panning_ && (event->button() == Qt::LeftButton || event->button() == Qt::MiddleButton)) {
+        const QPoint delta = event->pos() - panStart_;
+        panning_ = false;
+        setCursor(Qt::ArrowCursor);
+        if (event->button() == Qt::LeftButton && !pressedOnInteractiveItem_ && delta.manhattanLength() <= 3) {
+            emit emptyCanvasClicked();
+        }
+        event->accept();
+        return;
+    }
+    QGraphicsView::mouseReleaseEvent(event);
+}
+
+void WorldCanvasView::mouseDoubleClickEvent(QMouseEvent* event) {
+    QGraphicsView::mouseDoubleClickEvent(event);
+    if (event->isAccepted()) return;
+
+    if (event->button() == Qt::LeftButton) {
+        fitActiveIsland(true);
+        event->accept();
+    }
+}
+
+void WorldCanvasView::resizeEvent(QResizeEvent* event) {
+    QGraphicsView::resizeEvent(event);
+    positionCornerHuds();
+    repositionOverlays();
+    if (emptyOverlay_ && emptyOverlay_->isVisible()) {
+        emptyOverlay_->setGeometry(rect());
+    }
+    resizeDebounce_.start();
+}
+
+void WorldCanvasView::showEvent(QShowEvent* event) {
+    QGraphicsView::showEvent(event);
+    positionCornerHuds();
+    if (pendingFitActive_) {
+        QTimer::singleShot(0, this, [this]() {
+            if (pendingFitActive_ && isVisible()) {
+                fitActiveIsland(false);
+            }
+        });
+    } else {
+        QTimer::singleShot(0, this, [this]() {
+            if (isVisible()) repositionOverlays();
+        });
+    }
+}
+
+} // namespace cviz
