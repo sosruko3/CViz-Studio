@@ -32,7 +32,7 @@ WorldCanvasView::WorldCanvasView(QWidget* parent)
     resizeDebounce_.setInterval(120);
     connect(&resizeDebounce_, &QTimer::timeout, this, [this]() {
         if (!autoFitEnabled_ || activeIslandId_.isEmpty()) return;
-        fitActiveIsland(true);
+        refitActiveIsland(true, false);
     });
 
     camAnim_.setTargetWidget(this);
@@ -180,7 +180,15 @@ void WorldCanvasView::clearIslands() {
 }
 
 void WorldCanvasView::setActiveIsland(const QString& id) {
+    const QString prevId = activeIslandId_;
     activeIslandId_ = id;
+    if (!prevId.isEmpty() && prevId != id) {
+        if (DsIslandItem* prevIsl = islands_.value(prevId, nullptr)) {
+            if (!prevIsl->isExpanded() && prevIsl->frameSize() != prevIsl->restingFrameSize()) {
+                prevIsl->setFrameSize(prevIsl->restingFrameSize(), false);
+            }
+        }
+    }
     if (!id.isEmpty() && islands_.contains(id)) {
         lastFocusedIslandId_ = id;
     }
@@ -596,7 +604,7 @@ void WorldCanvasView::fitRectWithMargins(const QRectF& cardSceneRect, const QMar
     animateCameraTo(targetScale, computeBalancedSceneCenter(cardSceneRect, targetScale), smooth);
 }
 
-void WorldCanvasView::fitActiveIsland(bool smooth) {
+void WorldCanvasView::refitActiveIsland(bool smooth, bool resetManualFrame) {
     autoFitEnabled_ = true;
     const QString targetId = activeIslandId_.isEmpty() ? lastFocusedIslandId_ : activeIslandId_;
     DsIslandItem* isl = islands_.value(targetId, nullptr);
@@ -607,12 +615,37 @@ void WorldCanvasView::fitActiveIsland(bool smooth) {
         return;
     }
     pendingFitActive_ = false;
-    const QRectF r = isl->frameRectScene();
-    if (wings_) {
-        fitRectWithMargins(r, wings_->computeWingsMarginsPx(), smooth);
-    } else {
-        fitRect(r, smooth);
+    if (resetManualFrame) {
+        isl->setManualFrameLocked(false);
     }
+
+    if (wings_) {
+        const QMargins marginsPx = wings_->computeWingsMarginsPx();
+        const QRect safeVp = viewport()->rect().adjusted(3, 3, -3, -3);
+        const qreal availW = std::max(260.0, static_cast<qreal>(safeVp.width() - marginsPx.left() - marginsPx.right()));
+        const qreal availH = std::max(200.0, static_cast<qreal>(safeVp.height() - marginsPx.top() - marginsPx.bottom()));
+
+        if (!isl->isExpanded() && !isl->isManualFrameLocked()) {
+            const QSizeF baseSize = isl->restingFrameSize();
+            const qreal minScaleForFrame = std::max({0.45, availW / 1360.0, availH / 960.0});
+            const qreal maxScale = std::max(1.45, minScaleForFrame);
+            const qreal baseScale = std::clamp(
+                std::min(availW / baseSize.width(), availH / baseSize.height()),
+                minScaleForFrame,
+                maxScale
+            );
+            const qreal adaptedW = std::clamp(availW / baseScale, 340.0, 1360.0);
+            const qreal adaptedH = std::clamp(availH / baseScale, 220.0, 960.0);
+            isl->setFrameSize(QSizeF(adaptedW, adaptedH), false);
+        }
+        fitRectWithMargins(isl->frameRectScene(), marginsPx, smooth);
+    } else {
+        fitRect(isl->frameRectScene(), smooth);
+    }
+}
+
+void WorldCanvasView::fitActiveIsland(bool smooth) {
+    refitActiveIsland(smooth, true);
 }
 
 void WorldCanvasView::autoPanForWingChange(int /*wingIndex*/, bool opened) {
@@ -621,7 +654,7 @@ void WorldCanvasView::autoPanForWingChange(int /*wingIndex*/, bool opened) {
     if (!isl || !wings_ || !isVisible()) return;
 
     if (autoFitEnabled_) {
-        fitActiveIsland(true);
+        refitActiveIsland(true, false);
         return;
     }
 

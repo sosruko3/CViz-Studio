@@ -106,6 +106,7 @@ private:
     QPointF computeBalancedSceneCenter(const QRectF& cardSceneRect, qreal scale) const;
     void fitRect(const QRectF& targetRect, bool smooth);
     void fitRectWithMargins(const QRectF& cardSceneRect, const QMargins& marginsPx, bool smooth);
+    void refitActiveIsland(bool smooth, bool resetManualFrame);
     void refreshIslandFrames();
     void updateInactiveDimming();
     void positionCornerHuds();

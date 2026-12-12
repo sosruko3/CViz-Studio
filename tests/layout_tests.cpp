@@ -146,6 +146,20 @@ void testDefaultAndAllBottomFit() {
     h.view->wings()->setWingOpen(3, true, true);
     h.settle();
     h.assertNoWingOverlapsAndBottomBounded("all-4-open-default-card");
+
+    // Option B horizontal utilization check: open union (Island + Code) must fill >= 96% of viewport width
+    const QRect vp = h.view->viewport()->rect();
+    const QRect unionPx = h.view->wings()->computeOpenUnionRect(h.cardRectPx());
+    CHECK(unionPx.width() >= (vp.width() * 96) / 100);
+    CHECK(h.isl->restingFrameSize() == QSizeF(580.0, 400.0));
+
+    // Unfocusing back to World Explore must restore restingFrameSize_ cleanly
+    h.view->setActiveIsland(QString());
+    CHECK(h.isl->frameSize() == h.isl->restingFrameSize());
+    h.view->setActiveIsland("island-1");
+    h.view->fitActiveIsland(false);
+    h.settle(2);
+    h.assertNoWingOverlapsAndBottomBounded("refocus-after-unfocus");
 }
 
 void testNarrowCardAndHugeBottomPrefsNeverCollideWithCode() {
@@ -263,11 +277,113 @@ void testManualZoomThenToggleWingsAndCompactViewport() {
     h.assertNoWingOverlapsAndBottomBounded("refit-after-manual-zoom-compact-vp");
 }
 
+void testMaxHorizontalFillAcrossLayouts() {
+    auto verifyCase = [](const char* name, int vpW, int vpH, const WingLayoutState& st, const QSizeF& restingSz = QSizeF(580.0, 400.0)) {
+        TestHarness h(vpW, vpH);
+        h.isl->setFrameSize(restingSz, true);
+        h.view->wings()->setWingState(st);
+        h.view->fitActiveIsland(false);
+        h.settle(2);
+        h.assertNoWingOverlapsAndBottomBounded(name);
+
+        const QRect vp = h.view->viewport()->rect();
+        const QRect card = h.cardRectPx();
+        const QRect unionPx = h.view->wings()->computeOpenUnionRect(card);
+        const int leftGap = unionPx.left() - vp.left();
+        const int rightGap = vp.right() - unionPx.right();
+        const double fillPct = (100.0 * unionPx.width()) / std::max(1, vp.width());
+        std::printf("[max-horiz] %-34s vp=%dx%d | union=[%d..%d] w=%d (%.1f%%) | leftGap=%d rightGap=%d\n",
+                    name, vp.width(), vp.height(), unionPx.left(), unionPx.right(),
+                    unionPx.width(), fillPct, leftGap, rightGap);
+
+        // Collapsed notches may reserve ~24px on a flank without an open wing
+        CHECK(fillPct >= 94.0);
+        CHECK(leftGap >= 0 && rightGap >= 0);
+    };
+
+    // 1. Default (Code open on Right)
+    verifyCase("1440x900-code-only", 1440, 900, WingLayoutState::defaults());
+
+    // 2. Code + 3 Bottom wings (standard 250px bottom)
+    {
+        WingLayoutState st = WingLayoutState::defaults();
+        st.wings[0].open = true;
+        st.wings[2].open = true;
+        st.wings[3].open = true;
+        verifyCase("1440x900-code+3bottom-250", 1440, 900, st);
+    }
+
+    // 3. Code + tall Bottom wings (280px height — previously caused ~75px horizontal void)
+    {
+        WingLayoutState st = WingLayoutState::defaults();
+        st.wings[0] = WingSlotState{true, WingSide::Bottom, 0, 260, 280};
+        st.wings[2] = WingSlotState{true, WingSide::Bottom, 1, 360, 280};
+        st.wings[3] = WingSlotState{true, WingSide::Bottom, 2, 360, 280};
+        verifyCase("1440x900-code+3bottom-280", 1440, 900, st);
+    }
+
+    // 4. All wings closed (Island only + collapsed notches)
+    {
+        WingLayoutState st = WingLayoutState::defaults();
+        for (auto& w : st.wings) w.open = false;
+        verifyCase("1440x900-all-closed", 1440, 900, st);
+    }
+
+    // 5. Left + Right + 2 Bottom wings
+    {
+        WingLayoutState st = WingLayoutState::defaults();
+        st.wings[0] = WingSlotState{true, WingSide::Left, 0, 260, 420};
+        st.wings[1] = WingSlotState{true, WingSide::Right, 0, 435, 640};
+        st.wings[2] = WingSlotState{true, WingSide::Bottom, 0, 340, 240};
+        st.wings[3] = WingSlotState{true, WingSide::Bottom, 1, 340, 240};
+        verifyCase("1440x900-left+right+2bottom", 1440, 900, st);
+    }
+
+    // 6. Compact 1280x720 viewport with Code + 3 Bottom wings
+    {
+        WingLayoutState st = WingLayoutState::defaults();
+        st.wings[0] = WingSlotState{true, WingSide::Bottom, 0, 220, 210};
+        st.wings[1] = WingSlotState{true, WingSide::Right, 0, 400, 560};
+        st.wings[2] = WingSlotState{true, WingSide::Bottom, 1, 300, 210};
+        st.wings[3] = WingSlotState{true, WingSide::Bottom, 2, 300, 210};
+        verifyCase("1280x720-code+3bottom", 1280, 720, st);
+    }
+
+    // 7. Full HD 1920x1080 viewport with Code + 3 Bottom wings
+    {
+        WingLayoutState st = WingLayoutState::defaults();
+        st.wings[0] = WingSlotState{true, WingSide::Bottom, 0, 280, 280};
+        st.wings[1] = WingSlotState{true, WingSide::Right, 0, 480, 740};
+        st.wings[2] = WingSlotState{true, WingSide::Bottom, 1, 420, 280};
+        st.wings[3] = WingSlotState{true, WingSide::Bottom, 2, 420, 280};
+        verifyCase("1920x1080-code+3bottom", 1920, 1080, st);
+    }
+
+    // 8. Large restingFrameSize from world.json (1321.4 x 874.8) — must not hit 1360 clamp and shrink
+    {
+        WingLayoutState st = WingLayoutState::defaults();
+        st.wings[0].open = true;
+        st.wings[2].open = true;
+        st.wings[3].open = true;
+        verifyCase("1440x900-large-resting-1321x875", 1440, 900, st, QSizeF(1321.4, 874.8));
+    }
+
+    // 9. Smallest restingFrameSize (300 x 210)
+    {
+        WingLayoutState st = WingLayoutState::defaults();
+        st.wings[0].open = true;
+        st.wings[2].open = true;
+        st.wings[3].open = true;
+        verifyCase("1440x900-small-resting-300x210", 1440, 900, st, QSizeF(300.0, 210.0));
+    }
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
     QApplication app(argc, argv);
     testDefaultAndAllBottomFit();
+    testMaxHorizontalFillAcrossLayouts();
     testNarrowCardAndHugeBottomPrefsNeverCollideWithCode();
     testCloseAllReopenPermutationsAndResizeCycle();
     testAllFourSidesSimultaneouslyAndTopWithTallRight();

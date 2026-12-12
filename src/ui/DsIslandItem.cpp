@@ -580,6 +580,9 @@ void DsIslandItem::mouseReleaseEvent(QGraphicsSceneMouseEvent* event) {
                 emit selectionCleared(islandId_);
             }
         } else {
+            if (kind == DragKind::ResizeFrame) {
+                manualFrameLocked_ = true;
+            }
             setCursor((kind == DragKind::Move) ? Qt::OpenHandCursor : Qt::SizeFDiagCursor);
             emit geometryChanged(islandId_);
         }

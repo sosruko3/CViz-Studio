@@ -46,6 +46,8 @@ public:
     QSizeF restingFrameSize() const { return restingFrameSize_; }
     bool isExpanded() const { return expanded_; }
     void setExpandedFrame(bool expanded, const QSizeF& expandedSize = {});
+    bool isManualFrameLocked() const { return manualFrameLocked_; }
+    void setManualFrameLocked(bool locked) { manualFrameLocked_ = locked; }
 
     void setContentZoom(qreal zoom, bool autoFit);
     void zoomContentAround(qreal factor, const QPointF& islandLocalAnchor);
@@ -153,6 +155,7 @@ private:
     bool active_ = true;
     bool inactiveDimmed_ = false;
     bool expanded_ = false;
+    bool manualFrameLocked_ = false;
     bool hasError_ = false;
     bool showCostPill_ = true;
     bool costHasLeaks_ = false;
