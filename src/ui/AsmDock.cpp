@@ -97,14 +97,17 @@ void AsmDock::setupUi() {
     auto* hdr = new QFrame(container);
     hdr->setObjectName("PanelHeaderBar");
     auto* hdrLay = new QHBoxLayout(hdr);
-    hdrLay->setContentsMargins(8, 5, 8, 5);
-    hdrLay->setSpacing(6);
+    hdrLay->setContentsMargins(6, 3, 6, 3);
+    hdrLay->setSpacing(4);
 
     btnO0_ = new QPushButton("-O0", hdr);
     btnO2_ = new QPushButton("-O2", hdr);
     btnDiff_ = new QPushButton("Diff", hdr);
     for (auto* b : {btnO0_, btnO2_, btnDiff_}) {
+        b->setObjectName("CompactModeBtn");
         b->setCheckable(true);
+        b->setFixedHeight(22);
+        b->setCursor(Qt::PointingHandCursor);
     }
     btnO0_->setChecked(true);
     btnO0_->setToolTip("Show unoptimized (-O0) binary disassembly synced with steps & RIP");
@@ -112,18 +115,22 @@ void AsmDock::setupUi() {
     btnDiff_->setToolTip("Compare -O0 vs -O2 assembly side by side");
 
     funcCombo_ = new QComboBox(hdr);
-    funcCombo_->setMinimumWidth(110);
+    funcCombo_->setMinimumWidth(68);
+    funcCombo_->setMinimumContentsLength(6);
+    funcCombo_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    funcCombo_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    funcCombo_->setFixedHeight(22);
     funcCombo_->addItem("All Functions", "");
 
     metaLbl_ = new QLabel("", hdr);
     metaLbl_->setObjectName("AccentLabel");
+    metaLbl_->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);
 
     hdrLay->addWidget(btnO0_);
     hdrLay->addWidget(btnO2_);
     hdrLay->addWidget(btnDiff_);
-    hdrLay->addWidget(funcCombo_);
-    hdrLay->addStretch(1);
-    hdrLay->addWidget(metaLbl_);
+    hdrLay->addWidget(funcCombo_, 1);
+    hdrLay->addWidget(metaLbl_, 0);
     rootLay->addWidget(hdr);
 
     // Body stack: 0=empty message, 1=single 3-col table, 2=single 7-col dual table, 3=side-by-side diff
@@ -515,12 +522,12 @@ void AsmDock::refreshTables() {
             populateSingleTable(singleFlatTable_, asmO0_, fnFilter, true);
             stack_->setCurrentIndex(1);
         }
-        metaLbl_->setText(QString("-O0 • %1 fn").arg(asmO0_.functions.size()));
+        metaLbl_->setText(QString("%1 fn").arg(asmO0_.functions.size()));
     } else if (mode_ == ViewMode::Opt2) {
         if (waitingO2_) {
             emptyLbl_->setText("Compiling with -O2 -g and disassembling…");
             stack_->setCurrentIndex(0);
-            metaLbl_->setText("-O2 • compiling…");
+            metaLbl_->setText("compiling…");
             return;
         }
         if (!asmO2_.available) {
@@ -528,7 +535,7 @@ void AsmDock::refreshTables() {
                                    ? QStringLiteral("No -O2 disassembly available.")
                                    : QString::fromStdString(asmO2_.error));
             stack_->setCurrentIndex(0);
-            metaLbl_->setText("-O2 unavailable");
+            metaLbl_->setText("N/A");
             return;
         }
         if (useDualColumns_) {
@@ -538,7 +545,7 @@ void AsmDock::refreshTables() {
             populateSingleTable(singleFlatTable_, asmO2_, fnFilter, false);
             stack_->setCurrentIndex(1);
         }
-        metaLbl_->setText(QString("-O2 • %1 fn").arg(asmO2_.functions.size()));
+        metaLbl_->setText(QString("%1 fn").arg(asmO2_.functions.size()));
     } else {
         populateSingleTable(diffLeftTable_, asmO0_, fnFilter, true);
         if (asmO2_.available) {
@@ -567,7 +574,7 @@ void AsmDock::refreshTables() {
             diffRightHdr_->setText(QString("-O2 (%1 insns)").arg(o2Count));
         }
         stack_->setCurrentIndex(3);
-        metaLbl_->setText(QString("%1 vs %2 insns").arg(o0Count).arg(asmO2_.available ? QString::number(o2Count) : QString("…")));
+        metaLbl_->setText(QString("%1 vs %2").arg(o0Count).arg(asmO2_.available ? QString::number(o2Count) : QString("…")));
     }
 
     updateHighlights();

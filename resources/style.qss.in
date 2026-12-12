@@ -74,6 +74,28 @@ QPushButton:checked, QToolButton:checked {
   color: #ffffff;
 }
 
+QPushButton#CompactModeBtn {
+  background-color: {{bg3}};
+  color: {{text1}};
+  border: 1px solid {{border}};
+  border-radius: 4px;
+  padding: 2px 7px;
+  font-size: 11px;
+  font-weight: 500;
+}
+
+QPushButton#CompactModeBtn:hover {
+  border-color: {{borderStrong}};
+  color: {{text0}};
+  background-color: {{bg2}};
+}
+
+QPushButton#CompactModeBtn:checked {
+  background-color: {{accentStrong}};
+  border-color: {{accent}};
+  color: #ffffff;
+}
+
 QPushButton#PrimaryButton {
   background-color: {{accentStrong}};
   border-color: {{accent}};
@@ -402,6 +424,23 @@ QFrame#WingShell {
   background-color: {{bg1}};
   border: 1.5px solid {{borderStrong}};
   border-radius: 9px;
+}
+
+QFrame#WingShell[dragging="true"] {
+  border: 2px solid {{accent}};
+}
+
+QLabel#WingDragGrip {
+  color: {{text2}};
+  font-family: "JetBrains Mono", monospace;
+  font-size: 11px;
+  font-weight: 700;
+  border-radius: 3px;
+}
+
+QLabel#WingDragGrip:hover {
+  color: {{text0}};
+  background-color: {{bg3}};
 }
 
 QFrame#WingHeader {

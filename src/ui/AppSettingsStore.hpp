@@ -2,19 +2,40 @@
 
 #include "core/TraceModel.hpp"
 
+#include <array>
+
 namespace cviz {
 
+constexpr int kNumWings = 4;
+
+enum class WingSide : int {
+    Left = 0,
+    Right = 1,
+    Bottom = 2,
+    Top = 3,
+};
+
+struct WingSlotState {
+    bool open = false;
+    WingSide side = WingSide::Bottom;
+    int order = 0;
+    int width = 320;
+    int height = 250;
+};
+
 struct WingLayoutState {
-    bool openLeft = false;
-    bool openRight = true; // Fresh launch default: Code wing open
-    bool openLowerLeft = false;
-    int leftTab = 0;      // 0 = Inspector, 1 = Registers
-    int lowerLeftTab = 0; // 0 = x86-64 ASM, 1 = Struct X-Ray
-    int widthLeft = 320;
-    int heightLeft = 380;
-    int heightLowerLeft = 300;
-    int widthRight = 435;
-    int heightRight = 640;
+    std::array<WingSlotState, kNumWings> wings;
+    int callStackTab = 0; // Wing 0 (1): 0 = Call Stack, 1 = Registers
+    int asmTab = 0;       // Wing 3 (4): 0 = x86-64 ASM, 1 = Struct X-Ray
+
+    static WingLayoutState defaults() {
+        WingLayoutState s;
+        s.wings[0] = WingSlotState{false, WingSide::Bottom, 0, 240, 250}; // 1: Call Stack / Registers
+        s.wings[1] = WingSlotState{true, WingSide::Right, 0, 435, 640};   // 2: Code
+        s.wings[2] = WingSlotState{false, WingSide::Bottom, 1, 340, 250}; // 3: Console & Variables
+        s.wings[3] = WingSlotState{false, WingSide::Bottom, 2, 350, 250}; // 4: x86-64 ASM / Struct X-Ray
+        return s;
+    }
 };
 
 struct InlineLensSettings {

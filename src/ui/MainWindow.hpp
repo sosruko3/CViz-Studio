@@ -8,9 +8,10 @@
 #include "core/TraceHistoryAnalyzer.hpp"
 #include "core/TraceModel.hpp"
 #include "ui/AsmDock.hpp"
+#include "ui/CallStackDock.hpp"
 #include "ui/CodeEditorDock.hpp"
 #include "ui/CodeHeaderBar.hpp"
-#include "ui/InspectorDock.hpp"
+#include "ui/ConsoleVarsDock.hpp"
 #include "ui/RegistersDock.hpp"
 #include "ui/ShortcutManager.hpp"
 #include "ui/StructXRayDock.hpp"
@@ -153,7 +154,8 @@ private:
     ShortcutManager* shortcutMgr_ = nullptr;
     CodeHeaderBar* codeHeader_ = nullptr;
     CodeEditorDock* codeDock_ = nullptr;
-    InspectorDock* inspectorDock_ = nullptr;
+    CallStackDock* callStackDock_ = nullptr;
+    ConsoleVarsDock* consoleVarsDock_ = nullptr;
     AsmDock* asmDock_ = nullptr;
     StructXRayDock* structXRayDock_ = nullptr;
     RegistersDock* registersDock_ = nullptr;

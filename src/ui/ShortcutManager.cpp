@@ -73,6 +73,7 @@ bool ShortcutManager::eventFilter(QObject* watched, QEvent* event) {
                 case Qt::Key_1: emit toggleWingRequested(0); return true;
                 case Qt::Key_2: emit toggleWingRequested(1); return true;
                 case Qt::Key_3: emit toggleWingRequested(2); return true;
+                case Qt::Key_4: emit toggleWingRequested(3); return true;
                 case Qt::Key_0: emit collapseAllWingsRequested(); return true;
                 default: break;
             }
@@ -92,9 +93,10 @@ bool ShortcutManager::eventFilter(QObject* watched, QEvent* event) {
     const Qt::KeyboardModifiers mods = ke->modifiers() & ~Qt::KeypadModifier;
     if (mods == Qt::NoModifier) {
         switch (ke->key()) {
-            case Qt::Key_1: emit toggleWingRequested(0); return true; // Upper-Left
-            case Qt::Key_2: emit toggleWingRequested(1); return true; // Right
-            case Qt::Key_3: emit toggleWingRequested(2); return true; // Lower-Left
+            case Qt::Key_1: emit toggleWingRequested(0); return true; // Call Stack / Registers
+            case Qt::Key_2: emit toggleWingRequested(1); return true; // Code
+            case Qt::Key_3: emit toggleWingRequested(2); return true; // Console & Variables
+            case Qt::Key_4: emit toggleWingRequested(3); return true; // x86-64 ASM / Struct X-Ray
             case Qt::Key_0: emit collapseAllWingsRequested(); return true;
             case Qt::Key_Escape: emit worldEscapeRequested(); return true;
             case Qt::Key_Return:

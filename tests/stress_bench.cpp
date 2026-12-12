@@ -4,10 +4,11 @@
 #include "core/TraceHistoryAnalyzer.hpp"
 #include "core/TraceModel.hpp"
 #include "ui/AsmDock.hpp"
+#include "ui/CallStackDock.hpp"
 #include "ui/CodeEditorDock.hpp"
 #include "ui/CodeHeaderBar.hpp"
+#include "ui/ConsoleVarsDock.hpp"
 #include "ui/DsIslandItem.hpp"
-#include "ui/InspectorDock.hpp"
 #include "ui/RegistersDock.hpp"
 #include "ui/StructXRayDock.hpp"
 #include "ui/WorldCanvasView.hpp"
@@ -142,13 +143,14 @@ int main(int argc, char* argv[]) {
     view.resize(1440, 900);
     view.show();
 
-    auto* insp = new InspectorDock(&view);
+    auto* stack = new CallStackDock(&view);
     auto* regs = new RegistersDock(&view);
     auto* code = new CodeEditorDock(&view);
+    auto* conv = new ConsoleVarsDock(&view);
     auto* asmd = new AsmDock(&view);
     auto* xray = new StructXRayDock(&view);
     auto* chdr = new CodeHeaderBar(&view);
-    view.wings()->setupPanels(insp, regs, code, asmd, xray, chdr);
+    view.wings()->setupPanels(stack, regs, code, conv, asmd, xray, chdr);
 
     AppSettings settings;
     const TraceResult tr80 = buildTreeTrace(80, 200);
@@ -180,11 +182,12 @@ int main(int argc, char* argv[]) {
                     ss.p50, ss.p95, ss.max, ps.p50, ps.p95, ps.max);
     }
 
-    // 3. Active Island Drag with All 3 Wings Open (80 nodes)
+    // 3. Active Island Drag with All 4 Wings Open (80 nodes)
     {
         view.wings()->setWingOpen(0, true, false);
         view.wings()->setWingOpen(1, true, false);
         view.wings()->setWingOpen(2, true, false);
+        view.wings()->setWingOpen(3, true, false);
         view.fitActiveIsland(false);
 
         std::vector<double> ovlyMs, paintMs;

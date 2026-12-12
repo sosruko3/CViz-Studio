@@ -17,17 +17,21 @@
 namespace cviz {
 
 class AsmDock;
+class CallStackDock;
 class CodeEditorDock;
-class InspectorDock;
+class ConsoleVarsDock;
 class RegistersDock;
 class StructXRayDock;
+class WingDropPreview;
 
 /**
- * Coordinates the 3 viewport-anchored satellite wings across 2 flanks:
- *   0 = Upper-Left (Inspector / Registers)
- *   1 = Right      (C / C++ Source)
- *   2 = Lower-Left (x86-64 ASM / Struct X-Ray) — stacks beneath 0 or slides up when 0 is closed
- * along with clickable vertical edge notch pills (‹ 1, 2 ›, ‹ 3) and fused IslandMiniPlayer.
+ * Coordinates the 4 runtime-movable, resizable floating satellite wings around the active island:
+ *   0 (1) = Call Stack / Registers   (default: Bottom[0])
+ *   1 (2) = C / C++ Source           (default: Right[0])
+ *   2 (3) = Console & Variables      (default: Bottom[1])
+ *   3 (4) = x86-64 ASM / Struct XRay (default: Bottom[2])
+ * Any wing can be dragged by its header grip to Left, Right, Bottom, or Top of the Island,
+ * with live drop-preview feedback, side-following collapsed notches, and 4-side Fit/Auto-Pan.
  */
 class WingOverlayManager final : public QObject {
     Q_OBJECT
@@ -35,9 +39,10 @@ public:
     explicit WingOverlayManager(QGraphicsView* view, QObject* parent = nullptr);
 
     void setupPanels(
-        InspectorDock* inspector,
+        CallStackDock* callStack,
         RegistersDock* registers,
         CodeEditorDock* codeEditor,
+        ConsoleVarsDock* consoleVars,
         AsmDock* asmPanel,
         StructXRayDock* structXRay,
         QWidget* codeHeaderWidget = nullptr
@@ -45,9 +50,13 @@ public:
 
     void setWingState(const WingLayoutState& state);
     const WingLayoutState& wingState() const { return state_; }
+    void resetLayout();
 
     bool isWingOpen(int index) const;
     bool isAnyWingOpen() const;
+    bool isDraggingWing() const { return draggingWingIdx_ >= 0; }
+    void cancelActiveDrag();
+
     void setWingOpen(int index, bool open, bool requestAutoPan = true);
     void toggleWing(int index);
     void collapseAllWings();
@@ -70,8 +79,32 @@ signals:
     void wingVisibilityAutoPanRequested(int wingIndex, bool opened);
 
 private:
-    QRect computeWingRect(int index, const QRect& cardRect, int vpH) const;
+    struct DropTarget {
+        WingSide side = WingSide::Bottom;
+        int order = 0;
+    };
+
+    static std::array<QRect, kNumWings> computeAllWingRects(
+        const WingLayoutState& st,
+        const QRect& cardRect,
+        int vpW,
+        int vpH,
+        bool clampToFlanks,
+        int ignoreIdx = -1
+    );
+    static WingSlotState adaptSlotForSide(WingSlotState slot, int wingIdx, WingSide newSide, int vpW, int vpH);
+    static void normalizeSideOrders(WingLayoutState& st, int preferredIdx = -1);
+
+    DropTarget computeDropTarget(int wingIdx, const QPoint& globalPos, const QRect& cardRect) const;
+    WingLayoutState previewStateForDrop(int wingIdx, const DropTarget& target, int vpW, int vpH) const;
+
+    void onHeaderDragStarted(int index);
+    void onHeaderDragMoved(int index, const QPoint& globalPos);
+    void onHeaderDragFinished(int index, const QPoint& globalPos);
+    void onHeaderDragCancelled(int index);
+
     void syncNotchStates();
+    void syncWingSides();
     void releaseFocusIfOwned(QWidget* w);
     void scheduleSaveState();
 
@@ -79,10 +112,14 @@ private:
     WingLayoutState state_;
     QTimer saveDebounceTimer_;
 
-    std::array<WingShellWidget*, 3> wings_{};
-    std::array<QPushButton*, 3> notches_{};
+    std::array<WingShellWidget*, kNumWings> wings_{};
+    std::array<QPushButton*, kNumWings> notches_{};
+    WingDropPreview* dropPreview_ = nullptr;
     IslandMiniPlayer* miniPlayer_ = nullptr;
     IslandActionStrip* actionStrip_ = nullptr;
+    DsIslandItem* lastActiveIsland_ = nullptr;
+
+    int draggingWingIdx_ = -1;
     bool stripFallbackActive_ = false;
 };
 

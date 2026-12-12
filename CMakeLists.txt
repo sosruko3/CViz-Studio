@@ -184,8 +184,10 @@ add_library(cviz_ui STATIC
   src/ui/FindReplaceBar.cpp
   src/ui/CodeEditorDock.hpp
   src/ui/CodeEditorDock.cpp
-  src/ui/InspectorDock.hpp
-  src/ui/InspectorDock.cpp
+  src/ui/CallStackDock.hpp
+  src/ui/CallStackDock.cpp
+  src/ui/ConsoleVarsDock.hpp
+  src/ui/ConsoleVarsDock.cpp
   src/ui/AsmFormatHelper.hpp
   src/ui/AsmDock.hpp
   src/ui/AsmDock.cpp

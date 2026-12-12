@@ -43,33 +43,37 @@ void AppSettingsStore::save(const AppSettings& s) {
 }
 
 WingLayoutState AppSettingsStore::loadWingState() {
-    WingLayoutState w;
+    WingLayoutState w = WingLayoutState::defaults();
     QSettings qs("cviz-studio", "cviz-studio");
-    w.openLeft = qs.value("wings4/openLeft", false).toBool();
-    w.openRight = qs.value("wings4/openRight", true).toBool();
-    w.openLowerLeft = qs.value("wings4/openLowerLeft", false).toBool();
-    w.leftTab = qBound(0, qs.value("wings4/leftTab", 0).toInt(), 1);
-    w.lowerLeftTab = qBound(0, qs.value("wings4/lowerLeftTab", 0).toInt(), 1);
-    w.widthLeft = qBound(240, qs.value("wings4/widthLeft", 320).toInt(), 960);
-    w.heightLeft = qBound(160, qs.value("wings4/heightLeft", 380).toInt(), 2400);
-    w.heightLowerLeft = qBound(160, qs.value("wings4/heightLowerLeft", 300).toInt(), 2400);
-    w.widthRight = qBound(320, qs.value("wings4/widthRight", 435).toInt(), 960);
-    w.heightRight = qBound(220, qs.value("wings4/heightRight", 640).toInt(), 2400);
+    w.callStackTab = qBound(0, qs.value("wings6/callStackTab", w.callStackTab).toInt(), 1);
+    w.asmTab = qBound(0, qs.value("wings6/asmTab", w.asmTab).toInt(), 1);
+
+    for (int i = 0; i < kNumWings; ++i) {
+        const QString prefix = QString("wings6/w%1/").arg(i);
+        WingSlotState& slot = w.wings[static_cast<size_t>(i)];
+        slot.open = qs.value(prefix + "open", slot.open).toBool();
+        const int rawSide = qBound(0, qs.value(prefix + "side", static_cast<int>(slot.side)).toInt(), 3);
+        slot.side = static_cast<WingSide>(rawSide);
+        slot.order = qBound(0, qs.value(prefix + "order", slot.order).toInt(), kNumWings - 1);
+        slot.width = qBound(200, qs.value(prefix + "width", slot.width).toInt(), 1200);
+        slot.height = qBound(150, qs.value(prefix + "height", slot.height).toInt(), 2400);
+    }
     return w;
 }
 
 void AppSettingsStore::saveWingState(const WingLayoutState& w) {
     QSettings qs("cviz-studio", "cviz-studio");
-    qs.setValue("wings4/openLeft", w.openLeft);
-    qs.setValue("wings4/openRight", w.openRight);
-    qs.setValue("wings4/openLowerLeft", w.openLowerLeft);
-    qs.setValue("wings4/leftTab", w.leftTab);
-    qs.setValue("wings4/lowerLeftTab", w.lowerLeftTab);
-    qs.setValue("wings4/widthLeft", w.widthLeft);
-    qs.setValue("wings4/heightLeft", w.heightLeft);
-    qs.setValue("wings4/heightLowerLeft", w.heightLowerLeft);
-    qs.setValue("wings4/widthRight", w.widthRight);
-    qs.setValue("wings4/heightRight", w.heightRight);
+    qs.setValue("wings6/callStackTab", w.callStackTab);
+    qs.setValue("wings6/asmTab", w.asmTab);
+    for (int i = 0; i < kNumWings; ++i) {
+        const QString prefix = QString("wings6/w%1/").arg(i);
+        const WingSlotState& slot = w.wings[static_cast<size_t>(i)];
+        qs.setValue(prefix + "open", slot.open);
+        qs.setValue(prefix + "side", static_cast<int>(slot.side));
+        qs.setValue(prefix + "order", slot.order);
+        qs.setValue(prefix + "width", slot.width);
+        qs.setValue(prefix + "height", slot.height);
+    }
 }
 
 InlineLensSettings AppSettingsStore::loadLensSettings() {

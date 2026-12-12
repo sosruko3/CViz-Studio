@@ -9,15 +9,19 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSplitter>
-#include <QTableWidget>
 #include <QWidget>
 
 namespace cviz {
 
-class InspectorDock final : public QWidget {
+/**
+ * Split bottom/side panel placing Console (stdout) on top and single-line key=value Variables below.
+ * Console auto-compacts when stdout is empty unless pinned open, preserving maximum vertical rows
+ * for locals and function arguments.
+ */
+class ConsoleVarsDock final : public QWidget {
     Q_OBJECT
 public:
-    explicit InspectorDock(QWidget* parent = nullptr);
+    explicit ConsoleVarsDock(QWidget* parent = nullptr);
 
     void applyTheme(const Theme& theme);
     void setShowVarAddresses(bool show);
@@ -29,34 +33,36 @@ public:
     );
 
 signals:
-    void frameSelected(int index);
     void showVarAddressesChanged(bool show);
 
 private:
     void setupUi();
+    void updateConsoleToggleLabel(int outLines);
+    void syncConsoleSplitHeight(bool expanded);
 
     Theme theme_;
-    QLabel* metaLbl_ = nullptr;
     QFrame* alertBanner_ = nullptr;
     QLabel* alertTitle_ = nullptr;
     QLabel* alertBody_ = nullptr;
 
     QSplitter* split_ = nullptr;
-    QListWidget* stackList_ = nullptr;
+    QPushButton* btnConsoleToggle_ = nullptr;
+    QPushButton* btnCopyConsole_ = nullptr;
+    QPlainTextEdit* consoleBox_ = nullptr;
+    bool consoleExpanded_ = false;
+    bool consoleUserPinned_ = false;
     bool userDraggedSplitter_ = false;
+    QString lastOutput_;
+
     QLabel* varsTitle_ = nullptr;
     QPushButton* btnVarAddrs_ = nullptr;
-    QTableWidget* varsTable_ = nullptr;
+    QListWidget* varsList_ = nullptr;
     bool showVarAddresses_ = false;
+
     const TraceStep* lastStep_ = nullptr;
     const TraceStep* lastPrevStep_ = nullptr;
     int lastSelectedFrameIdx_ = 0;
     bool lastTraceTruncated_ = false;
-
-    QPushButton* btnConsoleToggle_ = nullptr;
-    QPlainTextEdit* consoleBox_ = nullptr;
-    bool consoleExpanded_ = false;
-    bool consoleUserPinned_ = false;
 };
 
 } // namespace cviz

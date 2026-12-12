@@ -8,7 +8,7 @@ namespace cviz {
 /**
  * Centralized focus-aware KeyMap event filter installed on qApp.
  * Strictly guards against firing while modal dialogs or popups are open.
- * - World mode (focus outside text/editor inputs): single keys 1..3 (wings),
+ * - World mode (focus outside text/editor inputs): single keys 1..4 (wings),
  *   0/Esc (unwind/collapse/unfocus), Enter/C (focus editor), Space/Left/Right/Home/End,
  *   F (fit island), M (minimap), E (expand card), R (run), Tab (next island).
  * - Editor mode (inside QScintilla / FindReplaceBar): Esc closes Find bar or
@@ -23,7 +23,7 @@ public:
     void setCodeWidget(QWidget* codeWidget) { codeWidget_ = codeWidget; }
 
 signals:
-    void toggleWingRequested(int wingIndex); // 0=Left, 1=Right, 2=Bottom
+    void toggleWingRequested(int wingIndex); // 0..3 (CallStack/Regs, Code, Console&Vars, ASM/XRay)
     void collapseAllWingsRequested();
     void worldEscapeRequested();
     void editorEscapeRequested();

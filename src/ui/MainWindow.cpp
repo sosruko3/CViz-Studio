@@ -115,16 +115,18 @@ void MainWindow::setupUi() {
 
     codeHeader_ = new CodeHeaderBar(this);
     codeDock_ = new CodeEditorDock(this);
-    inspectorDock_ = new InspectorDock(this);
-    inspectorDock_->setShowVarAddresses(settings_.showVarAddresses);
+    callStackDock_ = new CallStackDock(this);
+    consoleVarsDock_ = new ConsoleVarsDock(this);
+    consoleVarsDock_->setShowVarAddresses(settings_.showVarAddresses);
     asmDock_ = new AsmDock(this);
     registersDock_ = new RegistersDock(this);
     structXRayDock_ = new StructXRayDock(this);
 
     canvas_->wings()->setupPanels(
-        inspectorDock_,
+        callStackDock_,
         registersDock_,
         codeDock_,
+        consoleVarsDock_,
         asmDock_,
         structXRayDock_,
         codeHeader_
@@ -167,13 +169,13 @@ void MainWindow::setupUi() {
         asmDock_->highlightEditorLine(absFile, line);
     });
     codeDock_->setInlineLensSettings(lensSettings_);
-    connect(inspectorDock_, &InspectorDock::frameSelected, this, [this](int idx) {
+    connect(callStackDock_, &CallStackDock::frameSelected, this, [this](int idx) {
         if (auto* isl = activeIsland()) {
             isl->selectedFrameIndex = idx;
             renderActiveIsland(false);
         }
     });
-    connect(inspectorDock_, &InspectorDock::showVarAddressesChanged, this, [this](bool show) {
+    connect(consoleVarsDock_, &ConsoleVarsDock::showVarAddressesChanged, this, [this](bool show) {
         settings_.showVarAddresses = show;
         AppSettingsStore::save(settings_);
     });
@@ -190,7 +192,7 @@ void MainWindow::setupUi() {
         codeDock_->focusSourceLocation(absFile, line);
     });
     connect(registersDock_, &RegistersDock::ripActivated, this, [this](const QString& ripHex) {
-        canvas_->wings()->openSubTab(2, 0);
+        canvas_->wings()->openSubTab(3, 0);
         asmDock_->focusAddress(ripHex);
     });
 
@@ -266,6 +268,11 @@ void MainWindow::setupHeaderConnections() {
     connect(strip, &IslandActionStrip::perfHudToggled, this, [this](bool v) {
         canvas_->setPerfHudVisible(v);
     });
+    connect(strip, &IslandActionStrip::resetWingLayoutRequested, this, [this]() {
+        if (activeIslandId_.isEmpty()) ensureActiveIslandForAction();
+        canvas_->wings()->resetLayout();
+        canvas_->fitActiveIsland(true);
+    });
     connect(strip, &IslandActionStrip::layoutModeSelected, this, [this](LayoutMode mode) {
         settings_.layoutMode = mode;
         if (auto* isl = activeIsland()) isl->settings.layoutMode = mode;
@@ -287,6 +294,10 @@ void MainWindow::setupShortcuts() {
     });
     connect(shortcutMgr_, &ShortcutManager::collapseAllWingsRequested, canvas_->wings(), &WingOverlayManager::collapseAllWings);
     connect(shortcutMgr_, &ShortcutManager::worldEscapeRequested, this, [this]() {
+        if (canvas_->wings()->isDraggingWing()) {
+            canvas_->wings()->cancelActiveDrag();
+            return;
+        }
         if (auto* isl = activeIsland(); isl && isl->selection.has_value()) {
             onSelectionCleared(isl->id);
             return;
@@ -395,7 +406,8 @@ void MainWindow::applyTheme(const Theme& theme, const QString& qss) {
     canvas_->setTheme(theme);
     if (codeHeader_) codeHeader_->applyTheme(theme);
     codeDock_->applyTheme(theme);
-    inspectorDock_->applyTheme(theme);
+    callStackDock_->applyTheme(theme);
+    consoleVarsDock_->applyTheme(theme);
     asmDock_->applyTheme(theme);
     structXRayDock_->applyTheme(theme);
     registersDock_->applyTheme(theme);
@@ -841,7 +853,8 @@ void MainWindow::renderActiveIsland(bool isNewTrace) {
     } else {
         codeDock_->setExecutionLocation({}, -1, false);
     }
-    inspectorDock_->renderStep(cur, prev, isl->selectedFrameIndex, truncated);
+    callStackDock_->renderStep(cur, isl->selectedFrameIndex);
+    consoleVarsDock_->renderStep(cur, prev, isl->selectedFrameIndex, truncated);
     asmDock_->renderStep(cur);
     registersDock_->renderStep(cur, prev);
     if (auto* mp = canvas_->miniPlayer()) {

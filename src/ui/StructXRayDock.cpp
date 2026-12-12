@@ -215,25 +215,27 @@ void StructXRayDock::setupUi() {
 
     auto* lbl = new QLabel("Struct:", hdr);
     structCombo_ = new QComboBox(hdr);
-    structCombo_->setMinimumWidth(90);
-    structCombo_->setMinimumContentsLength(8);
+    structCombo_->setMinimumWidth(68);
+    structCombo_->setMinimumContentsLength(6);
     structCombo_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    structCombo_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    structCombo_->setFixedHeight(22);
     summaryLbl_ = new QLabel("", hdr);
     summaryLbl_->setObjectName("AccentLabel");
     optStatusLbl_ = new QLabel("", hdr);
     btnTable_ = new QPushButton("Table ▾", hdr);
+    btnTable_->setObjectName("CompactModeBtn");
     btnTable_->setCheckable(true);
     btnTable_->setChecked(false);
-    btnTable_->setFixedHeight(21);
+    btnTable_->setFixedHeight(22);
     btnTable_->setCursor(Qt::PointingHandCursor);
     btnTable_->setToolTip("Show/hide full-width field offsets table");
 
     hdrLay->addWidget(lbl);
-    hdrLay->addWidget(structCombo_);
+    hdrLay->addWidget(structCombo_, 1);
     hdrLay->addWidget(summaryLbl_);
     hdrLay->addSpacing(2);
     hdrLay->addWidget(optStatusLbl_);
-    hdrLay->addStretch(1);
     hdrLay->addWidget(btnTable_);
     rootLay->addWidget(hdr);
 

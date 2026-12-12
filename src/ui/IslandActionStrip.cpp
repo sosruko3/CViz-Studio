@@ -96,6 +96,7 @@ IslandActionStrip::IslandActionStrip(QWidget* parent)
     actPerfHud_ = viewMenu->addAction("Performance HUD (F3)");
     actPerfHud_->setCheckable(true);
     actPerfHud_->setChecked(false);
+    auto* actResetWings = viewMenu->addAction("Reset Wing Layout");
 
     viewMenu->addSeparator();
     auto* layoutSub = viewMenu->addMenu("Layout Mode");
@@ -157,6 +158,7 @@ IslandActionStrip::IslandActionStrip(QWidget* parent)
     connect(actInlineLeaksHeat_, &QAction::toggled, this, &IslandActionStrip::inlineLeaksHeatToggled);
     connect(actAsmLineHover_, &QAction::toggled, this, &IslandActionStrip::asmLineHoverToggled);
     connect(actPerfHud_, &QAction::toggled, this, &IslandActionStrip::perfHudToggled);
+    connect(actResetWings, &QAction::triggered, this, &IslandActionStrip::resetWingLayoutRequested);
 
     connect(btnFullscreen_, &QPushButton::clicked, this, &IslandActionStrip::fullscreenToggled);
     connect(btnSettings_, &QPushButton::clicked, this, &IslandActionStrip::settingsRequested);

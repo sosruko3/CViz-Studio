@@ -1,24 +1,82 @@
 #include "ui/WingOverlayManager.hpp"
 #include "ui/AsmDock.hpp"
+#include "ui/CallStackDock.hpp"
 #include "ui/CodeEditorDock.hpp"
-#include "ui/InspectorDock.hpp"
+#include "ui/ConsoleVarsDock.hpp"
 #include "ui/RegistersDock.hpp"
 #include "ui/StructXRayDock.hpp"
+#include "ui/ThemeColor.hpp"
 
 #include <QApplication>
+#include <QPainter>
+#include <QPaintEvent>
 #include <algorithm>
 #include <array>
+#include <cmath>
+#include <vector>
 
 namespace cviz {
+
+class WingDropPreview final : public QWidget {
+public:
+    explicit WingDropPreview(QWidget* parent = nullptr)
+        : QWidget(parent) {
+        setObjectName("WingDropPreview");
+        setAttribute(Qt::WA_TransparentForMouseEvents);
+        setAttribute(Qt::WA_TranslucentBackground);
+        hide();
+    }
+
+    void setAccentColor(const QColor& c) {
+        accent_ = c;
+        update();
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        QColor fill = accent_;
+        fill.setAlpha(40);
+        QColor stroke = accent_;
+        stroke.setAlpha(210);
+        p.setBrush(fill);
+        p.setPen(QPen(stroke, 2.0, Qt::DashLine));
+        p.drawRoundedRect(QRectF(rect()).adjusted(1.5, 1.5, -1.5, -1.5), 9.0, 9.0);
+    }
+
+private:
+    QColor accent_{"#38bdf8"};
+};
 
 namespace {
 
 constexpr int kOpenWingGapPx = 6;
-constexpr std::array<const char*, 3> kNotchLabels{"‹ 1", "2 ›", "‹ 3"};
-constexpr std::array<const char*, 3> kNotchTips{
-    "Toggle Inspector / Registers wing (1)",
+
+bool isHorizontalSide(WingSide s) {
+    return s == WingSide::Bottom || s == WingSide::Top;
+}
+
+QString notchTextFor(int index, WingSide side) {
+    const QString n = QString::number(index + 1);
+    switch (side) {
+        case WingSide::Left: return "‹ " + n;
+        case WingSide::Right: return n + " ›";
+        case WingSide::Bottom: return "⌄ " + n;
+        case WingSide::Top: return "⌃ " + n;
+    }
+    return n;
+}
+
+QSize notchSizeFor(WingSide side) {
+    return isHorizontalSide(side) ? QSize(42, 22) : QSize(22, 42);
+}
+
+constexpr std::array<const char*, kNumWings> kNotchTips{
+    "Toggle Call Stack / Registers wing (1)",
     "Toggle C / C++ Source wing (2)",
-    "Toggle x86-64 ASM / Struct X-Ray wing (3)",
+    "Toggle Console & Variables wing (3)",
+    "Toggle x86-64 ASM / Struct X-Ray wing (4)",
 };
 
 void setGeometryIfChanged(QWidget* w, const QRect& r) {
@@ -36,7 +94,7 @@ void moveIfChanged(QWidget* w, int x, int y) {
 } // namespace
 
 WingOverlayManager::WingOverlayManager(QGraphicsView* view, QObject* parent)
-    : QObject(parent), view_(view) {
+    : QObject(parent), view_(view), state_(WingLayoutState::defaults()) {
     saveDebounceTimer_.setSingleShot(true);
     saveDebounceTimer_.setInterval(400);
     connect(&saveDebounceTimer_, &QTimer::timeout, this, &WingOverlayManager::flushPendingSave);
@@ -49,19 +107,22 @@ WingOverlayManager::WingOverlayManager(QGraphicsView* view, QObject* parent)
     actionStrip_ = new IslandActionStrip(vp);
     actionStrip_->show();
 
-    wings_[0] = new WingShellWidget(WingShellWidget::Side::Left, "1", vp);
-    wings_[1] = new WingShellWidget(WingShellWidget::Side::Right, "2", vp);
-    wings_[2] = new WingShellWidget(WingShellWidget::Side::Left, "3", vp);
+    dropPreview_ = new WingDropPreview(vp);
 
-    for (int i = 0; i < 3; ++i) {
+    wings_[0] = new WingShellWidget(state_.wings[0].side, "1", 200, vp);
+    wings_[1] = new WingShellWidget(state_.wings[1].side, "2", 300, vp);
+    wings_[2] = new WingShellWidget(state_.wings[2].side, "3", 200, vp);
+    wings_[3] = new WingShellWidget(state_.wings[3].side, "4", 200, vp);
+
+    for (int i = 0; i < kNumWings; ++i) {
         wings_[static_cast<size_t>(i)]->hide();
 
-        auto* notch = new QPushButton(QString::fromUtf8(kNotchLabels[static_cast<size_t>(i)]), vp);
+        auto* notch = new QPushButton(notchTextFor(i, state_.wings[static_cast<size_t>(i)].side), vp);
         notch->setObjectName("WingNotch");
         notch->setCheckable(true);
         notch->setToolTip(QString::fromUtf8(kNotchTips[static_cast<size_t>(i)]));
         notch->setCursor(Qt::PointingHandCursor);
-        notch->setFixedSize(22, 42);
+        notch->setFixedSize(notchSizeFor(state_.wings[static_cast<size_t>(i)].side));
         notch->hide();
         notches_[static_cast<size_t>(i)] = notch;
 
@@ -72,90 +133,106 @@ WingOverlayManager::WingOverlayManager(QGraphicsView* view, QObject* parent)
             setWingOpen(i, false, true);
         });
         connect(wings_[static_cast<size_t>(i)], &WingShellWidget::outerResized, this, [this, i](const QSize& sz) {
-            if (i == 0) {
-                state_.widthLeft = sz.width();
-                state_.heightLeft = sz.height();
-            } else if (i == 1) {
-                state_.widthRight = sz.width();
-                state_.heightRight = sz.height();
-            } else if (i == 2) {
-                state_.widthLeft = sz.width();
-                state_.heightLowerLeft = sz.height();
-            }
+            state_.wings[static_cast<size_t>(i)].width = sz.width();
+            state_.wings[static_cast<size_t>(i)].height = sz.height();
             emit wingStateChanged(state_);
         });
         connect(wings_[static_cast<size_t>(i)], &WingShellWidget::resizeFinished, this, [this]() {
             scheduleSaveState();
         });
+        connect(wings_[static_cast<size_t>(i)], &WingShellWidget::headerDragStarted, this, [this, i]() {
+            onHeaderDragStarted(i);
+        });
+        connect(wings_[static_cast<size_t>(i)], &WingShellWidget::headerDragMoved, this, [this, i](const QPoint& gp) {
+            onHeaderDragMoved(i, gp);
+        });
+        connect(wings_[static_cast<size_t>(i)], &WingShellWidget::headerDragFinished, this, [this, i](const QPoint& gp) {
+            onHeaderDragFinished(i, gp);
+        });
+        connect(wings_[static_cast<size_t>(i)], &WingShellWidget::headerDragCancelled, this, [this, i]() {
+            onHeaderDragCancelled(i);
+        });
     }
 
     connect(wings_[0], &WingShellWidget::tabChanged, this, [this](int idx) {
-        state_.leftTab = idx;
+        state_.callStackTab = idx;
         scheduleSaveState();
     });
-    connect(wings_[2], &WingShellWidget::tabChanged, this, [this](int idx) {
-        state_.lowerLeftTab = idx;
+    connect(wings_[3], &WingShellWidget::tabChanged, this, [this](int idx) {
+        state_.asmTab = idx;
         scheduleSaveState();
     });
 }
 
 void WingOverlayManager::setupPanels(
-    InspectorDock* inspector,
+    CallStackDock* callStack,
     RegistersDock* registers,
     CodeEditorDock* codeEditor,
+    ConsoleVarsDock* consoleVars,
     AsmDock* asmPanel,
     StructXRayDock* structXRay,
     QWidget* codeHeaderWidget
 ) {
-    wings_[0]->addTab("Inspector", inspector);
+    wings_[0]->addTab("Call Stack", callStack);
     wings_[0]->addTab("Registers", registers);
     wings_[1]->addTab("C / C++ Source", codeEditor);
     if (codeHeaderWidget) {
         wings_[1]->setCustomHeaderWidget(codeHeaderWidget);
     }
-    wings_[2]->addTab("x86-64 ASM", asmPanel);
-    wings_[2]->addTab("Struct X-Ray", structXRay);
+    wings_[2]->addTab("Console & Variables", consoleVars);
+    wings_[3]->addTab("x86-64 ASM", asmPanel);
+    wings_[3]->addTab("Struct X-Ray", structXRay);
 }
 
 WingShellWidget* WingOverlayManager::wing(int index) const {
-    if (index < 0 || index >= 3) return nullptr;
+    if (index < 0 || index >= kNumWings) return nullptr;
     return wings_[static_cast<size_t>(index)];
 }
 
 void WingOverlayManager::setWingState(const WingLayoutState& state) {
     state_ = state;
-    wings_[0]->setCurrentTabIndex(state_.leftTab);
-    wings_[2]->setCurrentTabIndex(state_.lowerLeftTab);
+    normalizeSideOrders(state_);
+    wings_[0]->setCurrentTabIndex(state_.callStackTab);
+    wings_[3]->setCurrentTabIndex(state_.asmTab);
+    syncWingSides();
     syncNotchStates();
     emit wingStateChanged(state_);
 }
 
+void WingOverlayManager::resetLayout() {
+    cancelActiveDrag();
+    state_ = WingLayoutState::defaults();
+    syncWingSides();
+    syncNotchStates();
+    scheduleSaveState();
+    emit wingStateChanged(state_);
+    emit wingVisibilityAutoPanRequested(-1, true);
+}
+
 bool WingOverlayManager::isWingOpen(int index) const {
-    switch (index) {
-        case 0: return state_.openLeft;
-        case 1: return state_.openRight;
-        case 2: return state_.openLowerLeft;
-        default: return false;
-    }
+    if (index < 0 || index >= kNumWings) return false;
+    return state_.wings[static_cast<size_t>(index)].open;
 }
 
 bool WingOverlayManager::isAnyWingOpen() const {
-    return state_.openLeft || state_.openRight || state_.openLowerLeft;
+    for (const auto& s : state_.wings) {
+        if (s.open) return true;
+    }
+    return false;
 }
 
 void WingOverlayManager::setWingOpen(int index, bool open, bool requestAutoPan) {
-    if (index < 0 || index >= 3) return;
+    if (index < 0 || index >= kNumWings) return;
     if (isWingOpen(index) == open) return;
 
     if (!open) {
+        if (draggingWingIdx_ == index) {
+            cancelActiveDrag();
+        }
         releaseFocusIfOwned(wings_[static_cast<size_t>(index)]);
     }
 
-    switch (index) {
-        case 0: state_.openLeft = open; break;
-        case 1: state_.openRight = open; break;
-        case 2: state_.openLowerLeft = open; break;
-    }
+    state_.wings[static_cast<size_t>(index)].open = open;
 
     syncNotchStates();
     scheduleSaveState();
@@ -170,13 +247,12 @@ void WingOverlayManager::toggleWing(int index) {
 }
 
 void WingOverlayManager::collapseAllWings() {
+    cancelActiveDrag();
     if (!isAnyWingOpen()) return;
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < kNumWings; ++i) {
         releaseFocusIfOwned(wings_[static_cast<size_t>(i)]);
+        state_.wings[static_cast<size_t>(i)].open = false;
     }
-    state_.openLeft = false;
-    state_.openRight = false;
-    state_.openLowerLeft = false;
     syncNotchStates();
     scheduleSaveState();
     emit wingStateChanged(state_);
@@ -195,7 +271,7 @@ void WingOverlayManager::flushPendingSave() {
 }
 
 void WingOverlayManager::openSubTab(int wingIndex, int tabIndex) {
-    if (wingIndex < 0 || wingIndex >= 3) return;
+    if (wingIndex < 0 || wingIndex >= kNumWings) return;
     wings_[static_cast<size_t>(wingIndex)]->setCurrentTabIndex(tabIndex);
     if (!isWingOpen(wingIndex)) {
         setWingOpen(wingIndex, true, true);
@@ -205,10 +281,22 @@ void WingOverlayManager::openSubTab(int wingIndex, int tabIndex) {
 void WingOverlayManager::applyTheme(const Theme& theme) {
     miniPlayer_->applyTheme(theme);
     actionStrip_->applyTheme(theme);
+    if (dropPreview_) {
+        dropPreview_->setAccentColor(themeColor(theme, "accent", QColor("#38bdf8")));
+    }
+}
+
+void WingOverlayManager::syncWingSides() {
+    for (int i = 0; i < kNumWings; ++i) {
+        const WingSide side = state_.wings[static_cast<size_t>(i)].side;
+        wings_[static_cast<size_t>(i)]->setSide(side);
+        notches_[static_cast<size_t>(i)]->setText(notchTextFor(i, side));
+        notches_[static_cast<size_t>(i)]->setFixedSize(notchSizeFor(side));
+    }
 }
 
 void WingOverlayManager::syncNotchStates() {
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < kNumWings; ++i) {
         notches_[static_cast<size_t>(i)]->blockSignals(true);
         notches_[static_cast<size_t>(i)]->setChecked(isWingOpen(i));
         notches_[static_cast<size_t>(i)]->blockSignals(false);
@@ -223,24 +311,280 @@ void WingOverlayManager::releaseFocusIfOwned(QWidget* w) {
     }
 }
 
-QRect WingOverlayManager::computeWingRect(int index, const QRect& cardRect, int vpH) const {
+std::array<QRect, kNumWings> WingOverlayManager::computeAllWingRects(
+    const WingLayoutState& st,
+    const QRect& cardRect,
+    int vpW,
+    int vpH,
+    bool clampToFlanks,
+    int ignoreIdx
+) {
+    std::array<QRect, kNumWings> out{};
+    const int maxWingW = std::max(240, vpW - 24);
     const int maxWingH = std::max(160, vpH - 24);
-    const int hLeft = std::min(state_.heightLeft, maxWingH);
-    const int hLowerLeft = std::min(state_.heightLowerLeft, maxWingH);
-    const int hRight = std::min(state_.heightRight, maxWingH);
+    const bool showPlayer = cardRect.width() >= 220;
+    const int bottomAnchorY = showPlayer ? (cardRect.bottom() + 2 + 32) : cardRect.bottom();
 
-    const int leftX = cardRect.left() - kOpenWingGapPx - state_.widthLeft;
-    if (index == 0) {
-        return QRect(leftX, cardRect.top(), state_.widthLeft, hLeft);
-    }
-    if (index == 1) {
-        return QRect(cardRect.right() + kOpenWingGapPx + 1, cardRect.top(), state_.widthRight, hRight);
+    // Compute Left and Right flanks first so horizontal rows can dodge them cleanly
+    int rightFlankMinX = vpW - 8;
+    for (int sideInt = 0; sideInt < 2; ++sideInt) {
+        const auto side = static_cast<WingSide>(sideInt);
+        std::vector<int> list;
+        for (int i = 0; i < kNumWings; ++i) {
+            const auto& slot = st.wings[static_cast<size_t>(i)];
+            if (i != ignoreIdx && slot.open && slot.side == side) {
+                list.push_back(i);
+            }
+        }
+        std::sort(list.begin(), list.end(), [&](int a, int b) {
+            const int oa = st.wings[static_cast<size_t>(a)].order;
+            const int ob = st.wings[static_cast<size_t>(b)].order;
+            return (oa != ob) ? (oa < ob) : (a < b);
+        });
+
+        int curY = cardRect.top();
+        for (int idx : list) {
+            const auto& slot = st.wings[static_cast<size_t>(idx)];
+            const int w = std::min(slot.width, maxWingW);
+            const int h = std::min(slot.height, maxWingH);
+            const int x = (side == WingSide::Left)
+                              ? (cardRect.left() - kOpenWingGapPx - w)
+                              : (cardRect.right() + kOpenWingGapPx + 1);
+            out[static_cast<size_t>(idx)] = QRect(x, curY, w, h);
+            if (side == WingSide::Right) {
+                rightFlankMinX = std::min(rightFlankMinX, x - kOpenWingGapPx);
+            }
+            curY += h + kOpenWingGapPx;
+        }
     }
 
-    // Index 2 (Lower-Left): stacks 6px below Wing 1 when open; slides cleanly to cardRect.top() when Wing 1 is closed
-    // Keep its true saved height (hLowerLeft) so panning/zooming never stretches or squishes it dynamically
-    const int y = state_.openLeft ? (cardRect.top() + hLeft + kOpenWingGapPx) : cardRect.top();
-    return QRect(leftX, y, state_.widthLeft, hLowerLeft);
+    // Compute Bottom and Top side-by-side rows
+    for (int sideInt = 2; sideInt < 4; ++sideInt) {
+        const auto side = static_cast<WingSide>(sideInt);
+        std::vector<int> list;
+        for (int i = 0; i < kNumWings; ++i) {
+            const auto& slot = st.wings[static_cast<size_t>(i)];
+            if (i != ignoreIdx && slot.open && slot.side == side) {
+                list.push_back(i);
+            }
+        }
+        std::sort(list.begin(), list.end(), [&](int a, int b) {
+            const int oa = st.wings[static_cast<size_t>(a)].order;
+            const int ob = st.wings[static_cast<size_t>(b)].order;
+            return (oa != ob) ? (oa < ob) : (a < b);
+        });
+        if (list.empty()) continue;
+
+        int totalRowW = 0;
+        for (size_t k = 0; k < list.size(); ++k) {
+            const auto& slot = st.wings[static_cast<size_t>(list[k])];
+            totalRowW += std::min(slot.width, maxWingW);
+            if (k > 0) totalRowW += kOpenWingGapPx;
+        }
+
+        int curX = cardRect.left();
+        if (clampToFlanks && curX + totalRowW > rightFlankMinX) {
+            curX = std::max(8, rightFlankMinX - totalRowW);
+        }
+
+        for (int idx : list) {
+            const auto& slot = st.wings[static_cast<size_t>(idx)];
+            const int w = std::min(slot.width, maxWingW);
+            const int h = std::min(slot.height, maxWingH);
+            const int y = (side == WingSide::Bottom)
+                              ? (bottomAnchorY + kOpenWingGapPx)
+                              : (cardRect.top() - kOpenWingGapPx - h);
+            out[static_cast<size_t>(idx)] = QRect(curX, y, w, h);
+            curX += w + kOpenWingGapPx;
+        }
+    }
+    return out;
+}
+
+WingSlotState WingOverlayManager::adaptSlotForSide(
+    WingSlotState slot,
+    int wingIdx,
+    WingSide newSide,
+    int vpW,
+    int vpH
+) {
+    const WingSide oldSide = slot.side;
+    slot.side = newSide;
+    if (isHorizontalSide(oldSide) == isHorizontalSide(newSide)) {
+        return slot;
+    }
+
+    if (isHorizontalSide(newSide)) {
+        const int maxH = std::max(220, vpH / 3);
+        const int maxW = std::max(360, (vpW * 55) / 100);
+        const int prefW = (wingIdx == 1) ? 480 : ((wingIdx == 0) ? 240 : 340);
+        slot.width = std::clamp(std::max(slot.width, prefW), 220, maxW);
+        slot.height = std::clamp(std::min(slot.height, 250), 170, maxH);
+    } else {
+        const int minW = (wingIdx == 1) ? 300 : 200;
+        const int prefW = (wingIdx == 1) ? 435 : 320;
+        slot.width = std::clamp(std::min(slot.width, prefW), minW, 560);
+        slot.height = std::clamp(std::max(slot.height, (wingIdx == 1) ? 580 : 320), 220, std::max(300, vpH - 180));
+    }
+    return slot;
+}
+
+void WingOverlayManager::normalizeSideOrders(WingLayoutState& st, int preferredIdx) {
+    for (int sideInt = 0; sideInt < 4; ++sideInt) {
+        const auto side = static_cast<WingSide>(sideInt);
+        std::vector<int> indices;
+        for (int i = 0; i < kNumWings; ++i) {
+            if (st.wings[static_cast<size_t>(i)].side == side) {
+                indices.push_back(i);
+            }
+        }
+        std::sort(indices.begin(), indices.end(), [&](int a, int b) {
+            const int oa = st.wings[static_cast<size_t>(a)].order;
+            const int ob = st.wings[static_cast<size_t>(b)].order;
+            if (oa != ob) return oa < ob;
+            if (a == preferredIdx) return true;
+            if (b == preferredIdx) return false;
+            return a < b;
+        });
+        for (int k = 0; k < static_cast<int>(indices.size()); ++k) {
+            st.wings[static_cast<size_t>(indices[static_cast<size_t>(k)])].order = k;
+        }
+    }
+}
+
+WingOverlayManager::DropTarget WingOverlayManager::computeDropTarget(
+    int wingIdx,
+    const QPoint& globalPos,
+    const QRect& cardRect
+) const {
+    DropTarget res;
+    if (!view_) return res;
+    const QPoint p = view_->viewport()->mapFromGlobal(globalPos);
+    const QPointF c = QRectF(cardRect).center();
+    const qreal hw = std::max(80.0, cardRect.width() * 0.5);
+    const qreal hh = std::max(70.0, cardRect.height() * 0.5);
+
+    const qreal nx = (p.x() - c.x()) / hw;
+    const qreal ny = (p.y() - c.y()) / hh;
+    if (std::abs(nx) >= std::abs(ny)) {
+        res.side = (nx < 0.0) ? WingSide::Left : WingSide::Right;
+    } else {
+        res.side = (ny < 0.0) ? WingSide::Top : WingSide::Bottom;
+    }
+
+    const QRect vp = view_->viewport()->rect();
+    const auto siblingRects = computeAllWingRects(state_, cardRect, vp.width(), vp.height(), true, wingIdx);
+    int orderPos = 0;
+    for (int i = 0; i < kNumWings; ++i) {
+        if (i == wingIdx) continue;
+        const auto& slot = state_.wings[static_cast<size_t>(i)];
+        if (!slot.open || slot.side != res.side) continue;
+        const QRect& sr = siblingRects[static_cast<size_t>(i)];
+        if (isHorizontalSide(res.side)) {
+            if (p.x() > sr.center().x()) ++orderPos;
+        } else {
+            if (p.y() > sr.center().y()) ++orderPos;
+        }
+    }
+    res.order = orderPos;
+    return res;
+}
+
+WingLayoutState WingOverlayManager::previewStateForDrop(
+    int wingIdx,
+    const DropTarget& target,
+    int vpW,
+    int vpH
+) const {
+    WingLayoutState sim = state_;
+    WingSlotState& moved = sim.wings[static_cast<size_t>(wingIdx)];
+    moved = adaptSlotForSide(moved, wingIdx, target.side, vpW, vpH);
+    moved.open = true;
+
+    std::vector<int> sibs;
+    for (int i = 0; i < kNumWings; ++i) {
+        if (i != wingIdx && sim.wings[static_cast<size_t>(i)].side == target.side) {
+            sibs.push_back(i);
+        }
+    }
+    std::sort(sibs.begin(), sibs.end(), [&](int a, int b) {
+        const int oa = sim.wings[static_cast<size_t>(a)].order;
+        const int ob = sim.wings[static_cast<size_t>(b)].order;
+        return (oa != ob) ? (oa < ob) : (a < b);
+    });
+    const int clampedOrder = std::clamp(target.order, 0, static_cast<int>(sibs.size()));
+    sibs.insert(sibs.begin() + clampedOrder, wingIdx);
+    for (int k = 0; k < static_cast<int>(sibs.size()); ++k) {
+        sim.wings[static_cast<size_t>(sibs[static_cast<size_t>(k)])].order = k;
+    }
+    return sim;
+}
+
+void WingOverlayManager::onHeaderDragStarted(int index) {
+    draggingWingIdx_ = index;
+    if (dropPreview_) {
+        dropPreview_->hide();
+    }
+}
+
+void WingOverlayManager::onHeaderDragMoved(int index, const QPoint& globalPos) {
+    if (!view_ || !lastActiveIsland_ || !dropPreview_) return;
+    draggingWingIdx_ = index;
+
+    const QRect vp = view_->viewport()->rect();
+    const QRect cardRect = view_->mapFromScene(lastActiveIsland_->frameRectScene()).boundingRect();
+    const DropTarget target = computeDropTarget(index, globalPos, cardRect);
+    const WingLayoutState sim = previewStateForDrop(index, target, vp.width(), vp.height());
+    const auto rects = computeAllWingRects(sim, cardRect, vp.width(), vp.height(), true, -1);
+    const QRect previewRect = rects[static_cast<size_t>(index)];
+
+    setGeometryIfChanged(dropPreview_, previewRect);
+    if (!dropPreview_->isVisible()) {
+        dropPreview_->show();
+    }
+    dropPreview_->raise();
+    if (auto* w = wing(index)) {
+        w->raise();
+    }
+}
+
+void WingOverlayManager::onHeaderDragFinished(int index, const QPoint& globalPos) {
+    const bool hadIsland = (view_ && lastActiveIsland_);
+    const QRect vp = view_ ? view_->viewport()->rect() : QRect(0, 0, 1440, 900);
+
+    if (hadIsland) {
+        const QRect cardRect = view_->mapFromScene(lastActiveIsland_->frameRectScene()).boundingRect();
+        const DropTarget target = computeDropTarget(index, globalPos, cardRect);
+        state_ = previewStateForDrop(index, target, vp.width(), vp.height());
+        syncWingSides();
+        syncNotchStates();
+        scheduleSaveState();
+    }
+
+    draggingWingIdx_ = -1;
+    if (dropPreview_) dropPreview_->hide();
+
+    emit wingStateChanged(state_);
+    if (hadIsland) {
+        emit wingVisibilityAutoPanRequested(index, true);
+    }
+}
+
+void WingOverlayManager::onHeaderDragCancelled(int) {
+    draggingWingIdx_ = -1;
+    if (dropPreview_) dropPreview_->hide();
+    reposition(lastActiveIsland_);
+}
+
+void WingOverlayManager::cancelActiveDrag() {
+    if (draggingWingIdx_ < 0) return;
+    const int idx = draggingWingIdx_;
+    draggingWingIdx_ = -1;
+    if (dropPreview_) dropPreview_->hide();
+    if (WingShellWidget* w = wing(idx)) {
+        w->cancelHeaderDrag();
+    }
+    reposition(lastActiveIsland_);
 }
 
 QRect WingOverlayManager::computeOpenUnionRect(const QRect& cardRect) const {
@@ -250,16 +594,19 @@ QRect WingOverlayManager::computeOpenUnionRect(const QRect& cardRect) const {
     if (showPlayer) {
         u = u.united(mpRect);
     }
+    const int vpW = view_ ? view_->viewport()->width() : 1440;
     const int vpH = view_ ? view_->viewport()->height() : 900;
-    for (int i = 0; i < 3; ++i) {
-        if (isWingOpen(i)) {
-            u = u.united(computeWingRect(i, cardRect, vpH));
+    const auto rects = computeAllWingRects(state_, cardRect, vpW, vpH, false);
+    for (int i = 0; i < kNumWings; ++i) {
+        if (state_.wings[static_cast<size_t>(i)].open) {
+            u = u.united(rects[static_cast<size_t>(i)]);
         }
     }
     return u;
 }
 
 void WingOverlayManager::reposition(DsIslandItem* activeIsland) {
+    lastActiveIsland_ = activeIsland;
     if (!view_) return;
     const QRect vp = view_->viewport()->rect();
     const qreal scale = view_->transform().m11();
@@ -277,10 +624,12 @@ void WingOverlayManager::reposition(DsIslandItem* activeIsland) {
     };
 
     if (!activeIsland || scale < 0.35 || vp.width() < 200 || vp.height() < 150) {
+        if (draggingWingIdx_ >= 0) cancelActiveDrag();
         if (activeIsland) activeIsland->setEmbeddedStripWidthScene(0.0);
         releaseFocusIfOwned(wings_[1]);
         miniPlayer_->hide();
-        for (int i = 0; i < 3; ++i) {
+        if (dropPreview_) dropPreview_->hide();
+        for (int i = 0; i < kNumWings; ++i) {
             wings_[static_cast<size_t>(i)]->hide();
             notches_[static_cast<size_t>(i)]->hide();
         }
@@ -290,10 +639,12 @@ void WingOverlayManager::reposition(DsIslandItem* activeIsland) {
 
     const QRect cardRect = view_->mapFromScene(activeIsland->frameRectScene()).boundingRect();
     if (!cardRect.intersects(vp.adjusted(-20, -20, 20, 20))) {
+        if (draggingWingIdx_ >= 0) cancelActiveDrag();
         activeIsland->setEmbeddedStripWidthScene(0.0);
         releaseFocusIfOwned(wings_[1]);
         miniPlayer_->hide();
-        for (int i = 0; i < 3; ++i) {
+        if (dropPreview_) dropPreview_->hide();
+        for (int i = 0; i < kNumWings; ++i) {
             wings_[static_cast<size_t>(i)]->hide();
             notches_[static_cast<size_t>(i)]->hide();
         }
@@ -302,7 +653,7 @@ void WingOverlayManager::reposition(DsIslandItem* activeIsland) {
     }
 
     // Embed IslandActionStrip inside active card's titlebar directly left of [Fit][×]
-    const bool showRunInStrip = !state_.openRight;
+    const bool showRunInStrip = !state_.wings[1].open;
     const QRect tbRectPx = view_->mapFromScene(activeIsland->titleBarSceneRect()).boundingRect();
     const QPoint buttonsLeftPx = view_->mapFromScene(activeIsland->titleButtonsLeftScenePos());
     const int estEmbeddedW = showRunInStrip ? 236 : 202;
@@ -347,44 +698,96 @@ void WingOverlayManager::reposition(DsIslandItem* activeIsland) {
         miniPlayer_->hide();
     }
 
+    const int vpW = vp.width();
     const int vpH = vp.height();
-    const std::array<QRect, 3> wingRects{
-        computeWingRect(0, cardRect, vpH),
-        computeWingRect(1, cardRect, vpH),
-        computeWingRect(2, cardRect, vpH),
-    };
+    const auto wingRects = computeAllWingRects(state_, cardRect, vpW, vpH, true);
 
-    const int cy = cardRect.center().y();
-    QRect notch0Rect(cardRect.left() - 22, cy - 46, 22, 42);
-    QRect notch2Rect(cardRect.left() - 22, cy + 4, 22, 42);
-    const QRect notch1Rect(cardRect.right() + 1, cy - 21, 22, 42);
+    std::array<QRect, kNumWings> notchRects{};
+    const int bottomAnchorY = showPlayer ? (cardRect.bottom() + 2 + 32) : cardRect.bottom();
 
-    if (state_.openLeft && !state_.openLowerLeft) {
-        // Wing 1 open, Wing 3 closed: place ‹ 3 cleanly below Wing 1 along card left, or outer-left near bottom
-        const int yBelow = wingRects[0].bottom() + 8;
-        if (yBelow + 44 <= vpH - 4) {
-            notch2Rect = QRect(cardRect.left() - 22, yBelow, 22, 42);
-        } else {
-            notch2Rect = QRect(std::max(2, wingRects[0].left() - 22), std::max(8, wingRects[0].bottom() - 46), 22, 42);
+    for (int sideInt = 0; sideInt < 4; ++sideInt) {
+        const auto side = static_cast<WingSide>(sideInt);
+        std::vector<int> closedList;
+        std::vector<int> openList;
+        for (int i = 0; i < kNumWings; ++i) {
+            const auto& slot = state_.wings[static_cast<size_t>(i)];
+            if (slot.side != side) continue;
+            if (slot.open) openList.push_back(i);
+            else closedList.push_back(i);
         }
-    } else if (!state_.openLeft && state_.openLowerLeft) {
-        // Wing 1 closed, Wing 3 open (slid up to cardRect.top()): place ‹ 1 cleanly below Wing 3 or outer-left near top
-        const int yBelow = wingRects[2].bottom() + 8;
-        if (yBelow + 44 <= vpH - 4) {
-            notch0Rect = QRect(cardRect.left() - 22, yBelow, 22, 42);
+        auto sortByOrder = [&](int a, int b) {
+            const int oa = state_.wings[static_cast<size_t>(a)].order;
+            const int ob = state_.wings[static_cast<size_t>(b)].order;
+            return (oa != ob) ? (oa < ob) : (a < b);
+        };
+        std::sort(openList.begin(), openList.end(), sortByOrder);
+        std::sort(closedList.begin(), closedList.end(), sortByOrder);
+        if (closedList.empty()) continue;
+
+        const QSize nSz = notchSizeFor(side);
+        if (side == WingSide::Left || side == WingSide::Right) {
+            const int nx = (side == WingSide::Left) ? (cardRect.left() - nSz.width()) : (cardRect.right() + 1);
+            const int n = static_cast<int>(closedList.size());
+            const int groupH = n * nSz.height() + (n - 1) * kOpenWingGapPx;
+            int startY = cardRect.center().y() - groupH / 2;
+            if (!openList.empty()) {
+                const QRect& lastOpen = wingRects[static_cast<size_t>(openList.back())];
+                const int afterY = lastOpen.bottom() + 9;
+                if (afterY + groupH <= vpH - 4) {
+                    startY = afterY;
+                } else {
+                    const int outerX = (side == WingSide::Left)
+                                           ? std::max(2, lastOpen.left() - nSz.width())
+                                           : std::min(vpW - nSz.width() - 2, lastOpen.right() + 1);
+                    for (int k = 0; k < n; ++k) {
+                        const int ny = std::clamp(lastOpen.top() + 8 + k * (nSz.height() + kOpenWingGapPx), 4, std::max(4, vpH - nSz.height() - 4));
+                        notchRects[static_cast<size_t>(closedList[static_cast<size_t>(k)])] = QRect(outerX, ny, nSz.width(), nSz.height());
+                    }
+                    continue;
+                }
+            }
+            for (int k = 0; k < n; ++k) {
+                const int ny = std::clamp(startY + k * (nSz.height() + kOpenWingGapPx), 4, std::max(4, vpH - nSz.height() - 4));
+                const int cx = std::clamp(nx, 2, std::max(2, vpW - nSz.width() - 2));
+                notchRects[static_cast<size_t>(closedList[static_cast<size_t>(k)])] = QRect(cx, ny, nSz.width(), nSz.height());
+            }
         } else {
-            notch0Rect = QRect(std::max(2, wingRects[2].left() - 22), std::max(8, wingRects[2].top() + 8), 22, 42);
+            const int ny = (side == WingSide::Bottom) ? (bottomAnchorY + 2) : (cardRect.top() - nSz.height() - 1);
+            const int n = static_cast<int>(closedList.size());
+            const int groupW = n * nSz.width() + (n - 1) * kOpenWingGapPx;
+            int startX = cardRect.center().x() - groupW / 2;
+            if (!openList.empty()) {
+                const QRect& lastOpen = wingRects[static_cast<size_t>(openList.back())];
+                const int afterX = lastOpen.right() + 9;
+                if (afterX + groupW <= vpW - 4) {
+                    startX = afterX;
+                } else {
+                    const int outerY = (side == WingSide::Bottom)
+                                           ? std::min(vpH - nSz.height() - 2, lastOpen.bottom() + 1)
+                                           : std::max(2, lastOpen.top() - nSz.height());
+                    for (int k = 0; k < n; ++k) {
+                        const int nx = std::clamp(lastOpen.left() + 8 + k * (nSz.width() + kOpenWingGapPx), 4, std::max(4, vpW - nSz.width() - 4));
+                        notchRects[static_cast<size_t>(closedList[static_cast<size_t>(k)])] = QRect(nx, outerY, nSz.width(), nSz.height());
+                    }
+                    continue;
+                }
+            }
+            for (int k = 0; k < n; ++k) {
+                const int nx = std::clamp(startX + k * (nSz.width() + kOpenWingGapPx), 4, std::max(4, vpW - nSz.width() - 4));
+                const int cy = std::clamp(ny, 2, std::max(2, vpH - nSz.height() - 2));
+                notchRects[static_cast<size_t>(closedList[static_cast<size_t>(k)])] = QRect(nx, cy, nSz.width(), nSz.height());
+            }
         }
     }
 
-    const std::array<QRect, 3> notchRects{notch0Rect, notch1Rect, notch2Rect};
-
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < kNumWings; ++i) {
         QPushButton* notch = notches_[static_cast<size_t>(i)];
         WingShellWidget* w = wings_[static_cast<size_t>(i)];
         if (isWingOpen(i)) {
             if (notch->isVisible()) notch->hide();
-            setGeometryIfChanged(w, wingRects[static_cast<size_t>(i)]);
+            if (i != draggingWingIdx_) {
+                setGeometryIfChanged(w, wingRects[static_cast<size_t>(i)]);
+            }
             if (!w->isVisible()) w->show();
         } else {
             if (w->isVisible()) {
@@ -402,11 +805,41 @@ void WingOverlayManager::reposition(DsIslandItem* activeIsland) {
 }
 
 QMargins WingOverlayManager::computeWingsMarginsPx() const {
-    const bool anyLeft = state_.openLeft || state_.openLowerLeft;
-    const int left = anyLeft ? (state_.widthLeft + kOpenWingGapPx) : 24;
-    const int right = state_.openRight ? (state_.widthRight + kOpenWingGapPx + 1) : 25;
-    const int top = 0;     // Outer viewport margin handled once in WorldCanvasView
-    const int bottom = 36; // MiniPlayer (32px + 2px gap + 2px pad); zero bottom wings
+    const QRect hypoCard(0, 0, 580, 400);
+    const int vpW = view_ ? view_->viewport()->width() : 1440;
+    const int vpH = view_ ? view_->viewport()->height() : 900;
+    const auto rects = computeAllWingRects(state_, hypoCard, vpW, vpH, false);
+
+    int left = 0;
+    int right = 0;
+    int top = 0;
+    int bottom = 36; // MiniPlayer (32px + 2px gap + 2px pad)
+
+    for (int i = 0; i < kNumWings; ++i) {
+        const auto& slot = state_.wings[static_cast<size_t>(i)];
+        const QRect& r = rects[static_cast<size_t>(i)];
+        if (slot.open) {
+            switch (slot.side) {
+                case WingSide::Left:
+                    left = std::max(left, hypoCard.left() - r.left());
+                    break;
+                case WingSide::Right:
+                    right = std::max(right, r.right() - hypoCard.right());
+                    break;
+                case WingSide::Top:
+                    top = std::max(top, hypoCard.top() - r.top());
+                    break;
+                case WingSide::Bottom:
+                    bottom = std::max(bottom, r.bottom() - hypoCard.bottom() + 2);
+                    break;
+            }
+        } else {
+            if (slot.side == WingSide::Left) left = std::max(left, 24);
+            else if (slot.side == WingSide::Right) right = std::max(right, 25);
+            else if (slot.side == WingSide::Top) top = std::max(top, 26);
+            else if (slot.side == WingSide::Bottom) bottom = std::max(bottom, 60);
+        }
+    }
     return QMargins(left, top, right, bottom);
 }
 

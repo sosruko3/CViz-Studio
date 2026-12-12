@@ -84,16 +84,20 @@ void RegistersDock::setupUi() {
     auto* hdr = new QFrame(container);
     hdr->setObjectName("PanelHeaderBar");
     auto* hdrLay = new QHBoxLayout(hdr);
-    hdrLay->setContentsMargins(8, 5, 8, 5);
-    hdrLay->setSpacing(6);
+    hdrLay->setContentsMargins(6, 3, 6, 3);
+    hdrLay->setSpacing(4);
 
     btnHex_ = new QPushButton("Hex", hdr);
     btnSigned_ = new QPushButton("Signed", hdr);
-    btnUnsigned_ = new QPushButton("Unsigned", hdr);
+    btnUnsigned_ = new QPushButton("Unsign", hdr);
     for (auto* b : {btnHex_, btnSigned_, btnUnsigned_}) {
+        b->setObjectName("CompactModeBtn");
         b->setCheckable(true);
+        b->setFixedHeight(22);
+        b->setCursor(Qt::PointingHandCursor);
     }
     btnHex_->setChecked(true);
+    btnUnsigned_->setToolTip("Display registers as unsigned decimal");
 
     metaLbl_ = new QLabel("", hdr);
     metaLbl_->setObjectName("AccentLabel");

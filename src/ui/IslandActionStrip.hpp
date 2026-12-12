@@ -50,6 +50,7 @@ signals:
     void inlineLeaksHeatToggled(bool show);
     void asmLineHoverToggled(bool show);
     void perfHudToggled(bool show);
+    void resetWingLayoutRequested();
     void layoutModeSelected(cviz::LayoutMode mode);
     void fullscreenToggled();
     void settingsRequested();
