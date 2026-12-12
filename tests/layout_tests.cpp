@@ -458,6 +458,44 @@ void testSplitDividerTradingAndCodeAutoHeight() {
     CHECK(h.view->wings()->wingState().wings[1].autoExtendHeight);
 }
 
+void testConsoleVarsDockAutoSizing() {
+    ConsoleVarsDock dock;
+    dock.resize(280, 200);
+    dock.show();
+    QApplication::processEvents();
+
+    auto* consoleBox = dock.findChild<QPlainTextEdit*>();
+    auto* varsList = dock.findChild<QListWidget*>();
+    CHECK(consoleBox != nullptr && varsList != nullptr);
+
+    // 1. Multi-line stdout with empty Locals -> Console expands to fit lines (~69px for 4 lines, ~105px+ for 8 lines)
+    TraceStep exitedStep;
+    exitedStep.stdoutText = "1\t3\t4\t5\n10\t15\t200\t4564\n99\t100\n200\t300\n";
+    dock.renderStep(&exitedStep, nullptr, 0, false);
+    QApplication::processEvents();
+    CHECK(consoleBox->isVisible());
+    CHECK(consoleBox->height() >= 64);
+
+    exitedStep.stdoutText += "5\n6\n7\n8\n";
+    dock.renderStep(&exitedStep, nullptr, 0, false);
+    QApplication::processEvents();
+    CHECK(consoleBox->height() >= 95);
+
+    // 2. Stdout with populated Locals -> Console still fits >= 2 lines (>= 48px) and Locals stays visible
+    TraceStep activeStep;
+    activeStep.stdoutText = "line1\nline2\n";
+    StackFrame fr;
+    fr.func = "insert";
+    fr.args["x"] = "15";
+    fr.locals["root"] = "0x404010";
+    activeStep.stack.push_back(fr);
+    dock.renderStep(&activeStep, nullptr, 0, false);
+    QApplication::processEvents();
+    CHECK(consoleBox->isVisible());
+    CHECK(consoleBox->height() >= 48);
+    CHECK(varsList->height() >= 60);
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -470,6 +508,7 @@ int main(int argc, char** argv) {
     testAllFourSidesSimultaneouslyAndTopWithTallRight();
     testWindowResizeWithFourWingsAndManualZoom();
     testManualZoomThenToggleWingsAndCompactViewport();
+    testConsoleVarsDockAutoSizing();
     std::printf("All layout_tests passed!\n");
     return 0;
 }

@@ -37,6 +37,7 @@ signals:
 
 private:
     void setupUi();
+    void resizeEvent(QResizeEvent* event) override;
     void updateConsoleToggleLabel(int outLines);
     void syncConsoleSplitHeight(bool expanded);
 
@@ -52,6 +53,8 @@ private:
     bool consoleExpanded_ = false;
     bool consoleUserPinned_ = false;
     bool userDraggedSplitter_ = false;
+    int lastOutLines_ = 0;
+    bool lastVarsEmpty_ = true;
     QString lastOutput_;
 
     QLabel* varsTitle_ = nullptr;
