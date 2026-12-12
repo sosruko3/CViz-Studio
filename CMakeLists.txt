@@ -147,9 +147,8 @@ add_library(cviz_backend STATIC
 target_include_directories(cviz_backend PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_link_libraries(cviz_backend PUBLIC cviz_core Qt6::Core PRIVATE cviz_build_options)
 
-# Layer 3: Qt6::Widgets + QScintilla Desktop App
-add_executable(cviz-studio
-  src/main.cpp
+# Layer 3: Qt6::Widgets + QScintilla UI library + Desktop App
+add_library(cviz_ui STATIC
   src/ui/AppSettingsStore.hpp
   src/ui/AppSettingsStore.cpp
   src/ui/ShortcutManager.hpp
@@ -164,12 +163,11 @@ add_executable(cviz-studio
   src/ui/WingShellWidget.cpp
   src/ui/WingOverlayManager.hpp
   src/ui/WingOverlayManager.cpp
-  src/ui/MainWindow.hpp
-  src/ui/MainWindow.cpp
-  src/ui/MainWindowSelection.cpp
-  src/ui/MainWindowWorld.cpp
   src/ui/CanvasSelectionHud.hpp
   src/ui/CanvasSelectionHud.cpp
+  src/ui/PerfOverlayWidget.hpp
+  src/ui/PerfOverlayWidget.cpp
+  src/ui/SmoothAnimator.hpp
   src/ui/WorldMinimapWidget.hpp
   src/ui/WorldMinimapWidget.cpp
   src/ui/WorldCanvasView.hpp
@@ -200,8 +198,17 @@ add_executable(cviz-studio
   src/ui/NewFileDialog.hpp
   src/ui/NewFileDialog.cpp
 )
-target_include_directories(cviz-studio PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-target_link_libraries(cviz-studio PRIVATE cviz_backend Qt6::Widgets QScintilla::Qt6 cviz_build_options)
+target_include_directories(cviz_ui PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_link_libraries(cviz_ui PUBLIC cviz_backend Qt6::Widgets QScintilla::Qt6 PRIVATE cviz_build_options)
+
+add_executable(cviz-studio
+  src/main.cpp
+  src/ui/MainWindow.hpp
+  src/ui/MainWindow.cpp
+  src/ui/MainWindowSelection.cpp
+  src/ui/MainWindowWorld.cpp
+)
+target_link_libraries(cviz-studio PRIVATE cviz_ui cviz_build_options)
 target_compile_definitions(cviz-studio PRIVATE
   CVIZ_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
 )
@@ -214,3 +221,10 @@ enable_testing()
 add_executable(core_tests tests/core_tests.cpp)
 target_link_libraries(core_tests PRIVATE cviz_core cviz_build_options)
 add_test(NAME core_tests COMMAND core_tests)
+
+# Stress & 120Hz frame-budget benchmark (manual run: ./build/stress_bench)
+add_executable(stress_bench tests/stress_bench.cpp)
+target_link_libraries(stress_bench PRIVATE cviz_ui cviz_build_options)
+target_compile_definitions(stress_bench PRIVATE
+  CVIZ_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
+)

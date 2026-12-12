@@ -55,6 +55,10 @@ bool ShortcutManager::eventFilter(QObject* watched, QEvent* event) {
         emit toggleFullscreenRequested();
         return true;
     }
+    if (ke->key() == Qt::Key_F3 && (ke->modifiers() & ~Qt::KeypadModifier) == Qt::NoModifier) {
+        emit togglePerfHudRequested();
+        return true;
+    }
 
     QWidget* fw = QApplication::focusWidget();
 

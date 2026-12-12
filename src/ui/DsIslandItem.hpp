@@ -6,10 +6,10 @@
 #include "core/TraceModel.hpp"
 #include "ui/IslandEdgeRenderer.hpp"
 #include "ui/NodeCardItem.hpp"
+#include "ui/SmoothAnimator.hpp"
 
 #include <QGraphicsObject>
 #include <QGraphicsRectItem>
-#include <QVariantAnimation>
 #include <map>
 #include <optional>
 #include <vector>
@@ -194,7 +194,7 @@ private:
 
     std::optional<SelectionHighlight> selectionHighlight_;
     std::optional<EdgeKey> hoveredEdge_;
-    QVariantAnimation anim_;
+    SmoothAnimator anim_{this};
 };
 
 } // namespace cviz

@@ -37,6 +37,7 @@ signals:
     void runOrCancelRequested();
     void cycleNextIslandRequested();
     void toggleFullscreenRequested();
+    void togglePerfHudRequested();
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;

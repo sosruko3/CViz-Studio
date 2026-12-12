@@ -11,6 +11,7 @@ namespace cviz {
 NodeCardItem::NodeCardItem(const QString& addr, QGraphicsItem* parent)
     : QGraphicsItem(parent), addr_(addr) {
     setZValue(10.0);
+    setCacheMode(QGraphicsItem::DeviceCoordinateCache);
 }
 
 QRectF NodeCardItem::boundingRect() const {

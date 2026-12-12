@@ -5,16 +5,18 @@
 #include "core/TraceModel.hpp"
 #include "ui/CanvasSelectionHud.hpp"
 #include "ui/DsIslandItem.hpp"
+#include "ui/PerfOverlayWidget.hpp"
+#include "ui/SmoothAnimator.hpp"
 #include "ui/WingOverlayManager.hpp"
 #include "ui/WorldMinimapWidget.hpp"
 
+#include <QElapsedTimer>
 #include <QGraphicsScene>
 #include <QGraphicsView>
 #include <QLabel>
 #include <QMap>
 #include <QPushButton>
 #include <QTimer>
-#include <QVariantAnimation>
 
 namespace cviz {
 
@@ -40,6 +42,8 @@ public:
 
     void setMinimapEnabled(bool enabled);
     bool isMinimapEnabled() const { return minimapEnabled_; }
+    void setPerfHudVisible(bool visible);
+    bool isPerfHudVisible() const { return perfHud_ && perfHud_->isVisible(); }
 
     void renderActiveState(
         const QString& islandId,
@@ -87,6 +91,7 @@ signals:
 
 protected:
     void drawBackground(QPainter* painter, const QRectF& rect) override;
+    void paintEvent(QPaintEvent* event) override;
     void wheelEvent(QWheelEvent* event) override;
     void mousePressEvent(QMouseEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;
@@ -129,13 +134,16 @@ private:
     QPoint panStartScroll_;
 
     QTimer resizeDebounce_;
-    QVariantAnimation camAnim_;
+    SmoothAnimator camAnim_{this};
     qreal camStartScale_ = 1.0;
     qreal camTargetScale_ = 1.0;
     QPointF camStartCenter_;
     QPointF camTargetCenter_;
 
     CanvasSelectionHud* selectionHud_ = nullptr;
+    PerfOverlayWidget* perfHud_ = nullptr;
+    QElapsedTimer frameDtTimer_;
+    double lastOverlayMs_ = 0.0;
     WingOverlayManager* wings_ = nullptr;
     WorldMinimapWidget* minimap_ = nullptr;
     QPushButton* backToContentBtn_ = nullptr;

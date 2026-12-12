@@ -263,6 +263,9 @@ void MainWindow::setupHeaderConnections() {
         AppSettingsStore::saveLensSettings(lensSettings_);
         codeDock_->setInlineLensSettings(lensSettings_);
     });
+    connect(strip, &IslandActionStrip::perfHudToggled, this, [this](bool v) {
+        canvas_->setPerfHudVisible(v);
+    });
     connect(strip, &IslandActionStrip::layoutModeSelected, this, [this](LayoutMode mode) {
         settings_.layoutMode = mode;
         if (auto* isl = activeIsland()) isl->settings.layoutMode = mode;
@@ -346,6 +349,13 @@ void MainWindow::setupShortcuts() {
     });
     connect(shortcutMgr_, &ShortcutManager::cycleNextIslandRequested, this, &MainWindow::cycleNextIsland);
     connect(shortcutMgr_, &ShortcutManager::toggleFullscreenRequested, this, &MainWindow::toggleFullscreen);
+    connect(shortcutMgr_, &ShortcutManager::togglePerfHudRequested, this, [this]() {
+        const bool next = !canvas_->isPerfHudVisible();
+        canvas_->setPerfHudVisible(next);
+        if (auto* strip = canvas_->actionStrip()) {
+            strip->setPerfHudChecked(next);
+        }
+    });
 }
 
 void MainWindow::toggleFullscreen() {
@@ -931,9 +941,11 @@ void MainWindow::onOpenSettings() {
 
 void MainWindow::closeEvent(QCloseEvent* event) {
     autoSaveCurrentIfDirty();
+    if (canvas_ && canvas_->wings()) {
+        canvas_->wings()->flushPendingSave();
+    }
     QSettings qs("cviz-studio", "cviz-studio");
     qs.setValue("window/geometry", saveGeometry());
-    AppSettingsStore::saveWingState(canvas_->wings()->wingState());
     AppSettingsStore::save(settings_);
     if (worldModeActive_) saveDefaultWorld();
     traceCtrl_->clearBackgroundQueue();

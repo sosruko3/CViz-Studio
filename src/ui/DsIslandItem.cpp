@@ -9,8 +9,10 @@
 #include <QEasingCurve>
 #include <QFont>
 #include <QFontMetricsF>
+#include <QGraphicsScene>
 #include <QGraphicsSceneHoverEvent>
 #include <QGraphicsSceneMouseEvent>
+#include <QGraphicsView>
 #include <QPainter>
 #include <QPainterPath>
 #include <algorithm>
@@ -33,25 +35,6 @@ DsIslandItem::DsIslandItem(QString islandId, QGraphicsItem* parent)
     contentRoot_->setPen(Qt::NoPen);
     contentRoot_->setBrush(Qt::NoBrush);
     updateContentTransform();
-
-    anim_.setDuration(240);
-    anim_.setStartValue(0.0);
-    anim_.setEndValue(1.0);
-    anim_.setEasingCurve(QEasingCurve::OutCubic);
-    connect(&anim_, &QVariantAnimation::valueChanged, this, [this](const QVariant& val) {
-        const qreal t = val.toReal();
-        for (auto& [_, ns] : nodes_) {
-            const QPointF p = ns.startPos + (ns.targetPos - ns.startPos) * t;
-            ns.item->setPos(p);
-        }
-        updateEdgePaths();
-    });
-    connect(&anim_, &QVariantAnimation::finished, this, [this]() {
-        for (auto& [_, ns] : nodes_) {
-            ns.item->setPos(ns.targetPos);
-        }
-        updateEdgePaths();
-    });
 }
 
 void DsIslandItem::setTitle(const QString& title) {
@@ -854,7 +837,24 @@ LayoutResult DsIslandItem::applyStep(
 
     if (animate && anyMoved) {
         updateEdgePaths();
-        anim_.start();
+        QWidget* targetView = (scene() && !scene()->views().isEmpty()) ? scene()->views().first() : nullptr;
+        anim_.setTargetWidget(targetView);
+        anim_.start(
+            240,
+            [this](qreal t) {
+                for (auto& [_, ns] : nodes_) {
+                    const QPointF p = ns.startPos + (ns.targetPos - ns.startPos) * t;
+                    ns.item->setPos(p);
+                }
+                updateEdgePaths();
+            },
+            [this]() {
+                for (auto& [_, ns] : nodes_) {
+                    ns.item->setPos(ns.targetPos);
+                }
+                updateEdgePaths();
+            }
+        );
     } else {
         for (auto& [_, ns] : nodes_) {
             ns.item->setPos(ns.targetPos);

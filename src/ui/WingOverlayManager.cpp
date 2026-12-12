@@ -21,10 +21,26 @@ constexpr std::array<const char*, 3> kNotchTips{
     "Toggle x86-64 ASM / Struct X-Ray wing (3)",
 };
 
+void setGeometryIfChanged(QWidget* w, const QRect& r) {
+    if (w && w->geometry() != r) {
+        w->setGeometry(r);
+    }
+}
+
+void moveIfChanged(QWidget* w, int x, int y) {
+    if (w && (w->x() != x || w->y() != y)) {
+        w->move(x, y);
+    }
+}
+
 } // namespace
 
 WingOverlayManager::WingOverlayManager(QGraphicsView* view, QObject* parent)
     : QObject(parent), view_(view) {
+    saveDebounceTimer_.setSingleShot(true);
+    saveDebounceTimer_.setInterval(400);
+    connect(&saveDebounceTimer_, &QTimer::timeout, this, &WingOverlayManager::flushPendingSave);
+
     QWidget* vp = view_->viewport();
 
     miniPlayer_ = new IslandMiniPlayer(vp);
@@ -69,17 +85,17 @@ WingOverlayManager::WingOverlayManager(QGraphicsView* view, QObject* parent)
             emit wingStateChanged(state_);
         });
         connect(wings_[static_cast<size_t>(i)], &WingShellWidget::resizeFinished, this, [this]() {
-            AppSettingsStore::saveWingState(state_);
+            scheduleSaveState();
         });
     }
 
     connect(wings_[0], &WingShellWidget::tabChanged, this, [this](int idx) {
         state_.leftTab = idx;
-        AppSettingsStore::saveWingState(state_);
+        scheduleSaveState();
     });
     connect(wings_[2], &WingShellWidget::tabChanged, this, [this](int idx) {
         state_.lowerLeftTab = idx;
-        AppSettingsStore::saveWingState(state_);
+        scheduleSaveState();
     });
 }
 
@@ -142,7 +158,7 @@ void WingOverlayManager::setWingOpen(int index, bool open, bool requestAutoPan) 
     }
 
     syncNotchStates();
-    AppSettingsStore::saveWingState(state_);
+    scheduleSaveState();
     emit wingStateChanged(state_);
     if (requestAutoPan) {
         emit wingVisibilityAutoPanRequested(index, open);
@@ -162,9 +178,20 @@ void WingOverlayManager::collapseAllWings() {
     state_.openRight = false;
     state_.openLowerLeft = false;
     syncNotchStates();
-    AppSettingsStore::saveWingState(state_);
+    scheduleSaveState();
     emit wingStateChanged(state_);
     emit wingVisibilityAutoPanRequested(-1, false);
+}
+
+void WingOverlayManager::scheduleSaveState() {
+    saveDebounceTimer_.start();
+}
+
+void WingOverlayManager::flushPendingSave() {
+    if (saveDebounceTimer_.isActive()) {
+        saveDebounceTimer_.stop();
+    }
+    AppSettingsStore::saveWingState(state_);
 }
 
 void WingOverlayManager::openSubTab(int wingIndex, int tabIndex) {
@@ -238,13 +265,15 @@ void WingOverlayManager::reposition(DsIslandItem* activeIsland) {
     const qreal scale = view_->transform().m11();
 
     auto placeActionStripFallback = [&](bool showRun) {
+        const bool wasHidden = !actionStrip_->isVisible();
+        const bool modeChanged = !stripFallbackActive_;
         actionStrip_->setShowRunButton(showRun);
         actionStrip_->setEmbeddedMode(false);
-        actionStrip_->adjustSize();
+        stripFallbackActive_ = true;
         const int sx = std::max(8, vp.width() - actionStrip_->width() - 12);
-        actionStrip_->move(sx, 10);
-        actionStrip_->show();
-        actionStrip_->raise();
+        moveIfChanged(actionStrip_, sx, 10);
+        if (wasHidden) actionStrip_->show();
+        if (wasHidden || modeChanged) actionStrip_->raise();
     };
 
     if (!activeIsland || scale < 0.35 || vp.width() < 200 || vp.height() < 150) {
@@ -291,16 +320,18 @@ void WingOverlayManager::reposition(DsIslandItem* activeIsland) {
         (estSy + estEmbeddedH) <= (vp.height() - 4);
 
     if (canEmbed) {
+        const bool wasHidden = !actionStrip_->isVisible();
+        const bool modeChanged = stripFallbackActive_;
         actionStrip_->setShowRunButton(showRunInStrip);
         actionStrip_->setEmbeddedMode(true);
-        actionStrip_->adjustSize();
+        stripFallbackActive_ = false;
         const int sw = actionStrip_->width();
         const int sh = actionStrip_->height();
         const int sx = buttonsLeftPx.x() - sw - 6;
         const int sy = tbRectPx.center().y() - sh / 2;
-        actionStrip_->move(sx, sy);
-        actionStrip_->show();
-        actionStrip_->raise();
+        moveIfChanged(actionStrip_, sx, sy);
+        if (wasHidden) actionStrip_->show();
+        if (wasHidden || modeChanged) actionStrip_->raise();
         activeIsland->setEmbeddedStripWidthScene((sw + 8.0) / std::max<qreal>(scale, 0.01));
     } else {
         activeIsland->setEmbeddedStripWidthScene(0.0);
@@ -310,9 +341,9 @@ void WingOverlayManager::reposition(DsIslandItem* activeIsland) {
     const bool showPlayer = cardRect.width() >= 220;
     const QRect mpRect(cardRect.left(), cardRect.bottom() + 2, cardRect.width(), 32);
     if (showPlayer) {
-        miniPlayer_->setGeometry(mpRect);
-        miniPlayer_->show();
-    } else {
+        setGeometryIfChanged(miniPlayer_, mpRect);
+        if (!miniPlayer_->isVisible()) miniPlayer_->show();
+    } else if (miniPlayer_->isVisible()) {
         miniPlayer_->hide();
     }
 
@@ -352,15 +383,20 @@ void WingOverlayManager::reposition(DsIslandItem* activeIsland) {
         QPushButton* notch = notches_[static_cast<size_t>(i)];
         WingShellWidget* w = wings_[static_cast<size_t>(i)];
         if (isWingOpen(i)) {
-            notch->hide();
-            w->setGeometry(wingRects[static_cast<size_t>(i)]);
-            w->show();
+            if (notch->isVisible()) notch->hide();
+            setGeometryIfChanged(w, wingRects[static_cast<size_t>(i)]);
+            if (!w->isVisible()) w->show();
         } else {
-            releaseFocusIfOwned(w);
-            w->hide();
-            notch->setGeometry(notchRects[static_cast<size_t>(i)]);
-            notch->show();
-            notch->raise();
+            if (w->isVisible()) {
+                releaseFocusIfOwned(w);
+                w->hide();
+            }
+            const bool notchWasHidden = !notch->isVisible();
+            setGeometryIfChanged(notch, notchRects[static_cast<size_t>(i)]);
+            if (notchWasHidden) {
+                notch->show();
+                notch->raise();
+            }
         }
     }
 }

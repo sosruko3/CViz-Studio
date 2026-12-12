@@ -2,6 +2,7 @@
 #include "ui/ThemeColor.hpp"
 
 #include <QMouseEvent>
+#include <QPaintEvent>
 #include <QPainter>
 #include <QResizeEvent>
 #include <QScrollBar>
@@ -34,25 +35,13 @@ WorldCanvasView::WorldCanvasView(QWidget* parent)
         fitActiveIsland(true);
     });
 
-    camAnim_.setDuration(260);
-    camAnim_.setStartValue(0.0);
-    camAnim_.setEndValue(1.0);
-    camAnim_.setEasingCurve(QEasingCurve::OutCubic);
-    connect(&camAnim_, &QVariantAnimation::valueChanged, this, [this](const QVariant& val) {
-        const qreal t = val.toReal();
-        const qreal ratio = std::max<qreal>(0.01, camTargetScale_) / std::max<qreal>(0.01, camStartScale_);
-        const qreal s = camStartScale_ * std::pow(ratio, t);
-        const QPointF c = camStartCenter_ + (camTargetCenter_ - camStartCenter_) * t;
-        applyCamera(s, c);
-    });
-    connect(&camAnim_, &QVariantAnimation::finished, this, [this]() {
-        if (camTargetScale_ > 0.0) {
-            applyCamera(camTargetScale_, camTargetCenter_);
-        }
-    });
+    camAnim_.setTargetWidget(this);
 
     selectionHud_ = new CanvasSelectionHud(this);
     selectionHud_->move(12, 12);
+
+    perfHud_ = new PerfOverlayWidget(this);
+    perfHud_->hide();
 
     wings_ = new WingOverlayManager(this, this);
     connect(wings_, &WingOverlayManager::wingStateChanged, this, [this](const WingLayoutState&) {
@@ -215,6 +204,17 @@ void WorldCanvasView::setMinimapEnabled(bool enabled) {
     repositionOverlays();
 }
 
+void WorldCanvasView::setPerfHudVisible(bool visible) {
+    if (!perfHud_) return;
+    perfHud_->setVisible(visible);
+    if (visible) {
+        perfHud_->setTargetRefreshHz(camAnim_.refreshHz());
+        frameDtTimer_.invalidate();
+        positionCornerHuds();
+        perfHud_->raise();
+    }
+}
+
 void WorldCanvasView::refreshIslandFrames() {
     const bool unpinnable = islands_.size() > 1;
     for (auto* it : islands_) {
@@ -230,10 +230,17 @@ void WorldCanvasView::updateInactiveDimming() {
 }
 
 void WorldCanvasView::repositionOverlays() {
+    const bool trackPerf = perfHud_ && perfHud_->isVisible();
+    QElapsedTimer ovTimer;
+    if (trackPerf) ovTimer.start();
+
     if (wings_) {
         wings_->reposition(activeIslandId_.isEmpty() ? nullptr : islands_.value(activeIslandId_, nullptr));
     }
     updateVoidPillAndMinimap();
+    if (trackPerf) {
+        lastOverlayMs_ = ovTimer.nsecsElapsed() / 1e6;
+    }
 }
 
 void WorldCanvasView::updateVoidPillAndMinimap() {
@@ -320,6 +327,16 @@ void WorldCanvasView::positionCornerHuds() {
         selectionHud_->move(12, 12);
         selectionHud_->raise();
     }
+    if (perfHud_ && perfHud_->isVisible()) {
+        const int py = (selectionHud_ && selectionHud_->isVisible())
+                           ? (selectionHud_->y() + selectionHud_->height() + 8)
+                           : 12;
+        if (perfHud_->x() != 12 || perfHud_->y() != py) {
+            perfHud_->move(12, py);
+        }
+        perfHud_->setTargetRefreshHz(camAnim_.refreshHz());
+        perfHud_->raise();
+    }
 }
 
 QPointF WorldCanvasView::suggestNextIslandPos() const {
@@ -345,6 +362,9 @@ void WorldCanvasView::setTheme(const Theme& theme) {
     }
     if (selectionHud_) {
         selectionHud_->setTheme(theme);
+    }
+    if (perfHud_) {
+        perfHud_->setTheme(theme);
     }
     if (wings_) {
         wings_->applyTheme(theme);
@@ -377,6 +397,41 @@ void WorldCanvasView::drawBackground(QPainter* painter, const QRectF& rect) {
     for (qreal y = top; y < rect.bottom(); y += gridSize) {
         painter->drawLine(QPointF(rect.left(), y), QPointF(rect.right(), y));
     }
+}
+
+void WorldCanvasView::paintEvent(QPaintEvent* event) {
+    if (!perfHud_ || !perfHud_->isVisible()) {
+        QGraphicsView::paintEvent(event);
+        return;
+    }
+
+    // Ignore partial viewport damage caused by PerfOverlayWidget repainting itself
+    const QRect r = event->rect();
+    const QRect pGeo = perfHud_->geometry().adjusted(-2, -2, 2, 2);
+    if (r.width() <= pGeo.width() && r.height() <= pGeo.height() && pGeo.contains(r)) {
+        QGraphicsView::paintEvent(event);
+        return;
+    }
+
+    const int py = (selectionHud_ && selectionHud_->isVisible())
+                       ? (selectionHud_->y() + selectionHud_->height() + 8)
+                       : 12;
+    if (perfHud_->x() != 12 || perfHud_->y() != py) {
+        perfHud_->move(12, py);
+    }
+
+    QElapsedTimer pt;
+    pt.start();
+    QGraphicsView::paintEvent(event);
+    const double paintMs = pt.nsecsElapsed() / 1e6;
+    double dtMs = 8.33;
+    if (frameDtTimer_.isValid()) {
+        dtMs = frameDtTimer_.nsecsElapsed() / 1e6;
+        frameDtTimer_.restart();
+    } else {
+        frameDtTimer_.start();
+    }
+    perfHud_->recordFrame(paintMs, lastOverlayMs_, dtMs);
 }
 
 void WorldCanvasView::showOverlayMessage(const QString& title, const QString& subtitle, bool isError) {
@@ -464,7 +519,21 @@ void WorldCanvasView::animateCameraTo(qreal targetScale, const QPointF& targetCe
     camStartCenter_ = currentCameraRect().center();
     camTargetScale_ = clampedScale;
     camTargetCenter_ = targetCenter;
-    camAnim_.start();
+    camAnim_.setTargetWidget(this);
+    camAnim_.start(
+        260,
+        [this](qreal t) {
+            const qreal ratio = std::max<qreal>(0.01, camTargetScale_) / std::max<qreal>(0.01, camStartScale_);
+            const qreal s = camStartScale_ * std::pow(ratio, t);
+            const QPointF c = camStartCenter_ + (camTargetCenter_ - camStartCenter_) * t;
+            applyCamera(s, c);
+        },
+        [this]() {
+            if (camTargetScale_ > 0.0) {
+                applyCamera(camTargetScale_, camTargetCenter_);
+            }
+        }
+    );
 }
 
 QPointF WorldCanvasView::computeBalancedSceneCenter(const QRectF& cardSceneRect, qreal scale) const {

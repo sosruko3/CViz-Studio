@@ -93,6 +93,11 @@ IslandActionStrip::IslandActionStrip(QWidget* parent)
     actAsmLineHover_->setCheckable(true);
 
     viewMenu->addSeparator();
+    actPerfHud_ = viewMenu->addAction("Performance HUD (F3)");
+    actPerfHud_->setCheckable(true);
+    actPerfHud_->setChecked(false);
+
+    viewMenu->addSeparator();
     auto* layoutSub = viewMenu->addMenu("Layout Mode");
     auto* layoutGrp = new QActionGroup(layoutSub);
     layoutGrp->setExclusive(true);
@@ -151,6 +156,7 @@ IslandActionStrip::IslandActionStrip(QWidget* parent)
     connect(actCostPills_, &QAction::toggled, this, &IslandActionStrip::showCostPillsToggled);
     connect(actInlineLeaksHeat_, &QAction::toggled, this, &IslandActionStrip::inlineLeaksHeatToggled);
     connect(actAsmLineHover_, &QAction::toggled, this, &IslandActionStrip::asmLineHoverToggled);
+    connect(actPerfHud_, &QAction::toggled, this, &IslandActionStrip::perfHudToggled);
 
     connect(btnFullscreen_, &QPushButton::clicked, this, &IslandActionStrip::fullscreenToggled);
     connect(btnSettings_, &QPushButton::clicked, this, &IslandActionStrip::settingsRequested);
@@ -239,6 +245,13 @@ void IslandActionStrip::setMinimapChecked(bool enabled) {
     btnMinimap_->setChecked(enabled);
     btnMinimap_->blockSignals(false);
     updateIcons();
+}
+
+void IslandActionStrip::setPerfHudChecked(bool enabled) {
+    if (!actPerfHud_) return;
+    actPerfHud_->blockSignals(true);
+    actPerfHud_->setChecked(enabled);
+    actPerfHud_->blockSignals(false);
 }
 
 void IslandActionStrip::syncSettings(const AppSettings& s) {

@@ -144,19 +144,30 @@ Node* insert(Node* root, int x) {
 
 
 int main(void) {
-    Node* root = insert(NULL,4);
-    insert(root,10);
-    insert(root,3);
-    insert(root,1);
-    insert(root,15);
-    insert(root,200);
-    insert(root,4564);
-    insert(root,5);
-    insert(root,65);
+  Node* root = insert(NULL,4);
+  insert(root,10);
+  insert(root,3);
+  insert(root,1);
+  insert(root,15);
+  insert(root,200);
+  insert(root,4564);
+  insert(root,5);
+  insert(root,65);
+  insert(root,234234);
+    insert(root,444);
+    insert(root,333);
+    insert(root,222);
+    insert(root,1111);
+    insert(root,456456);
+    insert(root,567567);
+    insert(root,6565);
+    insert(root,999);
+    insert(root,4543);
+    insert(root,2346);
   
     
-    Node* istenen = search(root,10);
-    //insert(root,222);
-    printNode(root);
-    return 0;
+  Node* istenen = search(root,10);
+  //insert(root,222);
+  printNode(root);
+  return 0;
 }

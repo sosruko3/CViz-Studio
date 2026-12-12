@@ -11,6 +11,7 @@
 #include <QMargins>
 #include <QObject>
 #include <QPushButton>
+#include <QTimer>
 #include <array>
 
 namespace cviz {
@@ -54,6 +55,7 @@ public:
 
     void applyTheme(const Theme& theme);
     void reposition(DsIslandItem* activeIsland);
+    void flushPendingSave();
 
     QMargins computeWingsMarginsPx() const;
     QRect computeOpenUnionRect(const QRect& cardRect) const;
@@ -71,14 +73,17 @@ private:
     QRect computeWingRect(int index, const QRect& cardRect, int vpH) const;
     void syncNotchStates();
     void releaseFocusIfOwned(QWidget* w);
+    void scheduleSaveState();
 
     QGraphicsView* view_ = nullptr;
     WingLayoutState state_;
+    QTimer saveDebounceTimer_;
 
     std::array<WingShellWidget*, 3> wings_{};
     std::array<QPushButton*, 3> notches_{};
     IslandMiniPlayer* miniPlayer_ = nullptr;
     IslandActionStrip* actionStrip_ = nullptr;
+    bool stripFallbackActive_ = false;
 };
 
 } // namespace cviz

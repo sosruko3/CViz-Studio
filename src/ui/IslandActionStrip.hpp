@@ -31,6 +31,7 @@ public:
     void setRunning(bool running);
     void setFullscreenChecked(bool fullscreen);
     void setMinimapChecked(bool enabled);
+    void setPerfHudChecked(bool enabled);
     void syncSettings(const AppSettings& settings);
     void syncLensSettings(const InlineLensSettings& lensSettings);
     void applyTheme(const Theme& theme);
@@ -48,6 +49,7 @@ signals:
     void showCostPillsToggled(bool show);
     void inlineLeaksHeatToggled(bool show);
     void asmLineHoverToggled(bool show);
+    void perfHudToggled(bool show);
     void layoutModeSelected(cviz::LayoutMode mode);
     void fullscreenToggled();
     void settingsRequested();
@@ -85,6 +87,7 @@ private:
     QAction* actCostPills_ = nullptr;
     QAction* actInlineLeaksHeat_ = nullptr;
     QAction* actAsmLineHover_ = nullptr;
+    QAction* actPerfHud_ = nullptr;
     QMap<LayoutMode, QAction*> layoutActions_;
 };
 
