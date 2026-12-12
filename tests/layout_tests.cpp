@@ -296,9 +296,37 @@ void testMaxHorizontalFillAcrossLayouts() {
                     name, vp.width(), vp.height(), unionPx.left(), unionPx.right(),
                     unionPx.width(), fillPct, leftGap, rightGap);
 
-        // Collapsed notches may reserve ~24px on a flank without an open wing
-        CHECK(fillPct >= 94.0);
+        if (h.view->wings()->isAnyWingOpen()) {
+            CHECK(fillPct >= 96.0);
+        } else {
+            CHECK(fillPct >= 50.0 && fillPct <= 75.0);
+            CHECK(leftGap >= 150 && rightGap >= 150);
+            CHECK(h.isl->frameSize() == h.isl->restingFrameSize());
+        }
         CHECK(leftGap >= 0 && rightGap >= 0);
+
+        // If Code (wing 1) is open alone on Right with autoExtendHeight, it reaches viewport bottom
+        if (h.view->wings()->isWingOpen(1) &&
+            h.view->wings()->wingState().wings[1].autoExtendHeight) {
+            const QRect codeGeo = h.view->wings()->wing(1)->geometry();
+            CHECK(vp.bottom() - codeGeo.bottom() <= 5);
+        }
+
+        // If >= 2 wings share Bottom, row must sit flush from card.left() to card.right()
+        std::vector<QRect> botRects;
+        for (int i = 0; i < kNumWings; ++i) {
+            const auto& sl = h.view->wings()->wingState().wings[static_cast<size_t>(i)];
+            if (sl.open && sl.side == WingSide::Bottom) {
+                botRects.push_back(h.view->wings()->wing(i)->geometry());
+            }
+        }
+        if (botRects.size() >= 2) {
+            std::sort(botRects.begin(), botRects.end(), [](const QRect& a, const QRect& b) {
+                return a.left() < b.left();
+            });
+            CHECK(botRects.front().left() == card.left());
+            CHECK(botRects.back().right() == card.right());
+        }
     };
 
     // 1. Default (Code open on Right)
@@ -332,30 +360,30 @@ void testMaxHorizontalFillAcrossLayouts() {
     // 5. Left + Right + 2 Bottom wings
     {
         WingLayoutState st = WingLayoutState::defaults();
-        st.wings[0] = WingSlotState{true, WingSide::Left, 0, 260, 420};
-        st.wings[1] = WingSlotState{true, WingSide::Right, 0, 435, 640};
-        st.wings[2] = WingSlotState{true, WingSide::Bottom, 0, 340, 240};
-        st.wings[3] = WingSlotState{true, WingSide::Bottom, 1, 340, 240};
+        st.wings[0] = WingSlotState{true, WingSide::Left, 0, 260, 420, false};
+        st.wings[1] = WingSlotState{true, WingSide::Right, 0, 435, 640, true};
+        st.wings[2] = WingSlotState{true, WingSide::Bottom, 0, 340, 240, false};
+        st.wings[3] = WingSlotState{true, WingSide::Bottom, 1, 340, 240, false};
         verifyCase("1440x900-left+right+2bottom", 1440, 900, st);
     }
 
     // 6. Compact 1280x720 viewport with Code + 3 Bottom wings
     {
         WingLayoutState st = WingLayoutState::defaults();
-        st.wings[0] = WingSlotState{true, WingSide::Bottom, 0, 220, 210};
-        st.wings[1] = WingSlotState{true, WingSide::Right, 0, 400, 560};
-        st.wings[2] = WingSlotState{true, WingSide::Bottom, 1, 300, 210};
-        st.wings[3] = WingSlotState{true, WingSide::Bottom, 2, 300, 210};
+        st.wings[0] = WingSlotState{true, WingSide::Bottom, 0, 220, 210, false};
+        st.wings[1] = WingSlotState{true, WingSide::Right, 0, 400, 560, true};
+        st.wings[2] = WingSlotState{true, WingSide::Bottom, 1, 300, 210, false};
+        st.wings[3] = WingSlotState{true, WingSide::Bottom, 2, 300, 210, false};
         verifyCase("1280x720-code+3bottom", 1280, 720, st);
     }
 
     // 7. Full HD 1920x1080 viewport with Code + 3 Bottom wings
     {
         WingLayoutState st = WingLayoutState::defaults();
-        st.wings[0] = WingSlotState{true, WingSide::Bottom, 0, 280, 280};
-        st.wings[1] = WingSlotState{true, WingSide::Right, 0, 480, 740};
-        st.wings[2] = WingSlotState{true, WingSide::Bottom, 1, 420, 280};
-        st.wings[3] = WingSlotState{true, WingSide::Bottom, 2, 420, 280};
+        st.wings[0] = WingSlotState{true, WingSide::Bottom, 0, 280, 280, false};
+        st.wings[1] = WingSlotState{true, WingSide::Right, 0, 480, 740, true};
+        st.wings[2] = WingSlotState{true, WingSide::Bottom, 1, 420, 280, false};
+        st.wings[3] = WingSlotState{true, WingSide::Bottom, 2, 420, 280, false};
         verifyCase("1920x1080-code+3bottom", 1920, 1080, st);
     }
 
@@ -376,6 +404,58 @@ void testMaxHorizontalFillAcrossLayouts() {
         st.wings[3].open = true;
         verifyCase("1440x900-small-resting-300x210", 1440, 900, st, QSizeF(300.0, 210.0));
     }
+
+    // 10. 2 small Bottom wings (220 + 240) must expand flush to card.right()
+    {
+        WingLayoutState st = WingLayoutState::defaults();
+        st.wings[0] = WingSlotState{true, WingSide::Bottom, 0, 220, 240, false};
+        st.wings[2] = WingSlotState{true, WingSide::Bottom, 1, 240, 240, false};
+        verifyCase("1440x900-code+2bottom-expand", 1440, 900, st);
+    }
+}
+
+void testSplitDividerTradingAndCodeAutoHeight() {
+    TestHarness h(1440, 900);
+    h.view->wings()->setWingState(WingLayoutState::defaults());
+    h.view->wings()->setWingOpen(0, true, false);
+    h.view->wings()->setWingOpen(2, true, false);
+    h.view->wings()->setWingOpen(3, true, false);
+    h.view->fitActiveIsland(false);
+    h.settle(2);
+
+    const int w0Before = h.view->wings()->wing(0)->width();
+    const int w2Before = h.view->wings()->wing(2)->width();
+    const int w3Before = h.view->wings()->wing(3)->width();
+    const QRect cardBefore = h.cardRectPx();
+
+    // Inner divider drag between Wing 0 and Wing 2: Wing 0 grows +50px, Wing 2 shrinks -50px, Wing 3 unchanged
+    QMetaObject::invokeMethod(h.view->wings()->wing(0), "resizeStarted");
+    QMetaObject::invokeMethod(h.view->wings()->wing(0), "outerResized",
+                              Q_ARG(QSize, QSize(w0Before + 50, 250)), Q_ARG(bool, true), Q_ARG(bool, false));
+    QMetaObject::invokeMethod(h.view->wings()->wing(0), "resizeFinished");
+    h.settle(2);
+
+    CHECK(h.view->wings()->wing(0)->width() == w0Before + 50);
+    CHECK(h.view->wings()->wing(2)->width() == w2Before - 50);
+    CHECK(h.view->wings()->wing(3)->width() == w3Before);
+    CHECK(h.view->wings()->wing(3)->geometry().right() == cardBefore.right());
+
+    // Width-only drag on Code preserves autoExtendHeight; height drag disables it; resetLayout restores it
+    QMetaObject::invokeMethod(h.view->wings()->wing(1), "resizeStarted");
+    QMetaObject::invokeMethod(h.view->wings()->wing(1), "outerResized",
+                              Q_ARG(QSize, QSize(460, 890)), Q_ARG(bool, true), Q_ARG(bool, false));
+    QMetaObject::invokeMethod(h.view->wings()->wing(1), "resizeFinished");
+    CHECK(h.view->wings()->wingState().wings[1].autoExtendHeight);
+
+    QMetaObject::invokeMethod(h.view->wings()->wing(1), "resizeStarted");
+    QMetaObject::invokeMethod(h.view->wings()->wing(1), "outerResized",
+                              Q_ARG(QSize, QSize(460, 520)), Q_ARG(bool, false), Q_ARG(bool, true));
+    QMetaObject::invokeMethod(h.view->wings()->wing(1), "resizeFinished");
+    CHECK(!h.view->wings()->wingState().wings[1].autoExtendHeight);
+    CHECK(h.view->wings()->wing(1)->height() == 520);
+
+    h.view->wings()->resetLayout();
+    CHECK(h.view->wings()->wingState().wings[1].autoExtendHeight);
 }
 
 } // namespace
@@ -384,6 +464,7 @@ int main(int argc, char** argv) {
     QApplication app(argc, argv);
     testDefaultAndAllBottomFit();
     testMaxHorizontalFillAcrossLayouts();
+    testSplitDividerTradingAndCodeAutoHeight();
     testNarrowCardAndHugeBottomPrefsNeverCollideWithCode();
     testCloseAllReopenPermutationsAndResizeCycle();
     testAllFourSidesSimultaneouslyAndTopWithTallRight();

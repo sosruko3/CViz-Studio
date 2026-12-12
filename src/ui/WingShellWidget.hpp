@@ -31,6 +31,7 @@ public:
 
     WingSide side() const { return side_; }
     void setSide(WingSide side);
+    void setRightResizeLocked(bool locked) { rightResizeLocked_ = locked; }
     void setCompactHint(const QString& hint);
     void cancelHeaderDrag();
     bool isDraggingHeader() const { return draggingHeader_; }
@@ -38,6 +39,7 @@ public:
 signals:
     void tabChanged(int idx);
     void collapseRequested();
+    void resizeStarted();
     void outerResized(const QSize& newSize, bool widthEdited, bool heightEdited);
     void resizeFinished();
     void headerDragStarted();
@@ -86,6 +88,7 @@ private:
     std::vector<QPushButton*> tabButtons_;
 
     int activeResizeMask_ = None;
+    bool rightResizeLocked_ = false;
     QPoint dragStartGlobal_;
     QSize dragStartSize_;
 

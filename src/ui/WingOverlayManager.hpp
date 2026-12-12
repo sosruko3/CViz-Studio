@@ -13,6 +13,7 @@
 #include <QPushButton>
 #include <QTimer>
 #include <array>
+#include <vector>
 
 namespace cviz {
 
@@ -102,6 +103,7 @@ private:
     void onHeaderDragMoved(int index, const QPoint& globalPos);
     void onHeaderDragFinished(int index, const QPoint& globalPos);
     void onHeaderDragCancelled(int index);
+    void onWingResizeStarted(int index);
 
     void syncNotchStates();
     void syncWingSides();
@@ -119,6 +121,8 @@ private:
     IslandActionStrip* actionStrip_ = nullptr;
     DsIslandItem* lastActiveIsland_ = nullptr;
 
+    std::vector<int> dragStartRowIndices_;
+    std::vector<int> dragStartRowWidths_;
     int draggingWingIdx_ = -1;
     bool stripFallbackActive_ = false;
 };

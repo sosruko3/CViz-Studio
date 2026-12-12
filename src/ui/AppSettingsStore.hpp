@@ -21,6 +21,7 @@ struct WingSlotState {
     int order = 0;
     int width = 320;
     int height = 250;
+    bool autoExtendHeight = false;
 };
 
 struct WingLayoutState {
@@ -30,10 +31,10 @@ struct WingLayoutState {
 
     static WingLayoutState defaults() {
         WingLayoutState s;
-        s.wings[0] = WingSlotState{false, WingSide::Bottom, 0, 240, 250}; // 1: Call Stack / Registers
-        s.wings[1] = WingSlotState{true, WingSide::Right, 0, 435, 640};   // 2: Code
-        s.wings[2] = WingSlotState{false, WingSide::Bottom, 1, 340, 250}; // 3: Console & Variables
-        s.wings[3] = WingSlotState{false, WingSide::Bottom, 2, 350, 250}; // 4: x86-64 ASM / Struct X-Ray
+        s.wings[0] = WingSlotState{false, WingSide::Bottom, 0, 240, 250, false}; // 1: Call Stack / Registers
+        s.wings[1] = WingSlotState{true, WingSide::Right, 0, 435, 640, true};    // 2: Code (auto-extends to bottom)
+        s.wings[2] = WingSlotState{false, WingSide::Bottom, 1, 340, 250, false}; // 3: Console & Variables
+        s.wings[3] = WingSlotState{false, WingSide::Bottom, 2, 350, 250, false}; // 4: x86-64 ASM / Struct X-Ray
         return s;
     }
 };

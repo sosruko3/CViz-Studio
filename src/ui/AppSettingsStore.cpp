@@ -57,6 +57,7 @@ WingLayoutState AppSettingsStore::loadWingState() {
         slot.order = qBound(0, qs.value(prefix + "order", slot.order).toInt(), kNumWings - 1);
         slot.width = qBound(200, qs.value(prefix + "width", slot.width).toInt(), 1200);
         slot.height = qBound(150, qs.value(prefix + "height", slot.height).toInt(), 2400);
+        slot.autoExtendHeight = qs.value(prefix + "autoHeight", slot.autoExtendHeight).toBool();
     }
     return w;
 }
@@ -73,6 +74,7 @@ void AppSettingsStore::saveWingState(const WingLayoutState& w) {
         qs.setValue(prefix + "order", slot.order);
         qs.setValue(prefix + "width", slot.width);
         qs.setValue(prefix + "height", slot.height);
+        qs.setValue(prefix + "autoHeight", slot.autoExtendHeight);
     }
 }
 

@@ -620,6 +620,23 @@ void WorldCanvasView::refitActiveIsland(bool smooth, bool resetManualFrame) {
     }
 
     if (wings_) {
+        if (!wings_->isAnyWingOpen()) {
+            if (!isl->isExpanded() && !isl->isManualFrameLocked()) {
+                isl->setFrameSize(isl->restingFrameSize(), false);
+            }
+            const QRect vp = viewport()->rect();
+            const qreal availW = std::max(260.0, vp.width() * 0.65);
+            const qreal availH = std::max(200.0, vp.height() * 0.65);
+            const QRectF cardScene = isl->frameRectScene();
+            const qreal targetScale = std::clamp(
+                std::min(availW / cardScene.width(), availH / cardScene.height()),
+                0.45,
+                1.45
+            );
+            animateCameraTo(targetScale, computeBalancedSceneCenter(cardScene, targetScale), smooth);
+            return;
+        }
+
         const QMargins marginsPx = wings_->computeWingsMarginsPx();
         const QRect safeVp = viewport()->rect().adjusted(3, 3, -3, -3);
         const qreal availW = std::max(260.0, static_cast<qreal>(safeVp.width() - marginsPx.left() - marginsPx.right()));

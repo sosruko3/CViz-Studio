@@ -228,6 +228,9 @@ int WingShellWidget::hitResizeMask(const QPoint& p) const {
             else if (nearTop) mask |= EdgeTop;
             break;
     }
+    if (rightResizeLocked_) {
+        mask &= ~EdgeRight;
+    }
     return mask;
 }
 
@@ -321,6 +324,7 @@ void WingShellWidget::mousePressEvent(QMouseEvent* event) {
         activeResizeMask_ = mask;
         dragStartGlobal_ = event->globalPosition().toPoint();
         dragStartSize_ = size();
+        emit resizeStarted();
         event->accept();
         return;
     }
