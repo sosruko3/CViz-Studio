@@ -773,8 +773,8 @@ void WorldCanvasView::wheelEvent(QWheelEvent* event) {
     horizontalScrollBar()->setValue(horizontalScrollBar()->value() + qRound(viewDelta.x()));
     verticalScrollBar()->setValue(verticalScrollBar()->value() + qRound(viewDelta.y()));
 
-    // Auto-unfocus into World Explore mode (hides wings & opens Minimap) when zooming out past 0.65x
-    if (delta < 0.0 && !activeIslandId_.isEmpty() && nextScale < 0.65) {
+    // Auto-unfocus into World Explore mode (hides wings & opens Minimap) when zooming out past 0.50x
+    if (delta < 0.0 && !activeIslandId_.isEmpty() && nextScale < 0.50) {
         emit zoomedOutUnfocusRequested();
     } else {
         repositionOverlays();

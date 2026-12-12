@@ -14,7 +14,9 @@
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QMainWindow>
+#include <QMouseEvent>
 #include <QTimer>
+#include <QWheelEvent>
 #include <cstdio>
 #include <cstdlib>
 #include <vector>
@@ -496,6 +498,79 @@ void testConsoleVarsDockAutoSizing() {
     CHECK(varsList->height() >= 60);
 }
 
+void testTitlebarDragWithoutActivateAndZoomThreshold() {
+    TestHarness h;
+    h.settle();
+
+    // 1.1: Unfocus into No-Active-Island mode, drag island titlebar >3px -> moves without activating
+    h.view->setActiveIsland("");
+    h.settle(4);
+    CHECK(h.view->activeIslandId().isEmpty());
+
+    int selectedCount = 0;
+    QObject::connect(h.isl, &DsIslandItem::selected, [&](const QString&) { ++selectedCount; });
+
+    const QPointF startPos = h.isl->pos();
+    const QPoint pressPt = h.view->mapFromScene(startPos + QPointF(80.0, 14.0));
+    const QPoint dragPt = pressPt + QPoint(45, 30);
+
+    {
+        QMouseEvent evPress(QEvent::MouseButtonPress, pressPt, h.view->viewport()->mapToGlobal(pressPt),
+                            Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(h.view->viewport(), &evPress);
+        QMouseEvent evMove(QEvent::MouseMove, dragPt, h.view->viewport()->mapToGlobal(dragPt),
+                           Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(h.view->viewport(), &evMove);
+        QMouseEvent evRel(QEvent::MouseButtonRelease, dragPt, h.view->viewport()->mapToGlobal(dragPt),
+                          Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(h.view->viewport(), &evRel);
+    }
+    QApplication::processEvents();
+    CHECK(selectedCount == 0);
+    CHECK(h.view->activeIslandId().isEmpty());
+    CHECK((h.isl->pos() - startPos).manhattanLength() > 20.0);
+
+    // Clean click (<=3px) on the titlebar DOES activate
+    const QPoint clickPt = h.view->mapFromScene(h.isl->pos() + QPointF(80.0, 14.0));
+    {
+        QMouseEvent evPress(QEvent::MouseButtonPress, clickPt, h.view->viewport()->mapToGlobal(clickPt),
+                            Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(h.view->viewport(), &evPress);
+        QMouseEvent evRel(QEvent::MouseButtonRelease, clickPt + QPoint(1, 1),
+                          h.view->viewport()->mapToGlobal(clickPt + QPoint(1, 1)),
+                          Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(h.view->viewport(), &evRel);
+    }
+    QApplication::processEvents();
+    CHECK(selectedCount == 1);
+
+    // 1.2: Auto-unfocus zoom threshold softened to 0.50x (0.58x stays focused; <0.50x emits unfocus)
+    h.view->setActiveIsland("island-1");
+    h.settle(6);
+    int unfocusCount = 0;
+    QObject::connect(h.view, &WorldCanvasView::zoomedOutUnfocusRequested, [&]() { ++unfocusCount; });
+
+    const QPointF cursorPos(12.0, 12.0);
+    while (h.view->transform().m11() > 0.58) {
+        QWheelEvent w(cursorPos, h.view->viewport()->mapToGlobal(cursorPos.toPoint()),
+                      QPoint(), QPoint(0, -120), Qt::NoButton, Qt::ControlModifier,
+                      Qt::NoScrollPhase, false);
+        QApplication::sendEvent(h.view->viewport(), &w);
+    }
+    CHECK(h.view->transform().m11() < 0.65);
+    CHECK(h.view->transform().m11() >= 0.50);
+    CHECK(unfocusCount == 0);
+
+    while (unfocusCount == 0 && h.view->transform().m11() > 0.20) {
+        QWheelEvent w(cursorPos, h.view->viewport()->mapToGlobal(cursorPos.toPoint()),
+                      QPoint(), QPoint(0, -120), Qt::NoButton, Qt::ControlModifier,
+                      Qt::NoScrollPhase, false);
+        QApplication::sendEvent(h.view->viewport(), &w);
+    }
+    CHECK(unfocusCount >= 1);
+    CHECK(h.view->transform().m11() < 0.50);
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -509,6 +584,7 @@ int main(int argc, char** argv) {
     testWindowResizeWithFourWingsAndManualZoom();
     testManualZoomThenToggleWingsAndCompactViewport();
     testConsoleVarsDockAutoSizing();
+    testTitlebarDragWithoutActivateAndZoomThreshold();
     std::printf("All layout_tests passed!\n");
     return 0;
 }

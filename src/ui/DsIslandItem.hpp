@@ -176,6 +176,7 @@ private:
     QPointF dragStartLocalPos_;
     QPointF dragStartPanOffset_;
     bool panDragMoved_ = false;
+    bool moveDragMoved_ = false;
     QSizeF dragStartFrameSize_;
 
     QGraphicsRectItem* contentClip_ = nullptr;

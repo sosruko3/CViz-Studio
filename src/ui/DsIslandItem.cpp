@@ -463,8 +463,6 @@ void DsIslandItem::mousePressEvent(QGraphicsSceneMouseEvent* event) {
         return;
     }
 
-    emit selected(islandId_);
-
     if (framed_) {
         const HoverZone hz = hitTest(event->pos());
         if (hz == HoverZone::BtnClose) {
@@ -473,12 +471,14 @@ void DsIslandItem::mousePressEvent(QGraphicsSceneMouseEvent* event) {
             return;
         }
         if (hz == HoverZone::BtnFit) {
+            emit selected(islandId_);
             setContentZoom(1.0, true);
             emit geometryChanged(islandId_);
             event->accept();
             return;
         }
         if (hz == HoverZone::ResizeGrip) {
+            emit selected(islandId_);
             dragKind_ = DragKind::ResizeFrame;
             dragStartScenePos_ = event->scenePos();
             dragStartFrameSize_ = frameSize_;
@@ -490,11 +490,14 @@ void DsIslandItem::mousePressEvent(QGraphicsSceneMouseEvent* event) {
             dragKind_ = DragKind::Move;
             dragStartScenePos_ = event->scenePos();
             dragStartItemPos_ = pos();
+            moveDragMoved_ = false;
             setCursor(Qt::ClosedHandCursor);
             event->accept();
             return;
         }
     }
+
+    emit selected(islandId_);
 
     // Check if click landed directly on any NodeCardItem (both single & framed modes)
     if (NodeCardItem* hitNode = hitTestNode(event->pos())) {
@@ -556,8 +559,11 @@ void DsIslandItem::mouseMoveEvent(QGraphicsSceneMouseEvent* event) {
     }
     if (dragKind_ == DragKind::Move) {
         const QPointF delta = event->scenePos() - dragStartScenePos_;
-        setPos(dragStartItemPos_ + delta);
-        emit visualGeometryChanged(islandId_);
+        if (moveDragMoved_ || delta.manhattanLength() > 3.0) {
+            moveDragMoved_ = true;
+            setPos(dragStartItemPos_ + delta);
+            emit visualGeometryChanged(islandId_);
+        }
         event->accept();
         return;
     }
@@ -579,11 +585,16 @@ void DsIslandItem::mouseReleaseEvent(QGraphicsSceneMouseEvent* event) {
             if (!panDragMoved_) {
                 emit selectionCleared(islandId_);
             }
-        } else {
-            if (kind == DragKind::ResizeFrame) {
-                manualFrameLocked_ = true;
+        } else if (kind == DragKind::Move) {
+            setCursor(Qt::OpenHandCursor);
+            if (!moveDragMoved_) {
+                emit selected(islandId_);
+            } else {
+                emit geometryChanged(islandId_);
             }
-            setCursor((kind == DragKind::Move) ? Qt::OpenHandCursor : Qt::SizeFDiagCursor);
+        } else {
+            manualFrameLocked_ = true;
+            setCursor(Qt::SizeFDiagCursor);
             emit geometryChanged(islandId_);
         }
         event->accept();
