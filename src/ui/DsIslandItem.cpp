@@ -300,12 +300,12 @@ void DsIslandItem::paint(QPainter* painter, const QStyleOptionGraphicsItem*, QWi
         if (accentActive) {
             fill = themeColor(theme_, "accentStrong");
             bdr = themeColor(theme_, "accent");
-            fg = QColor("#ffffff");
+            fg = themeOnColor(theme_, "onAccentStrong", fill);
         }
         if (hovered) {
             fill = danger ? themeColor(theme_, "red") : themeColor(theme_, "accent");
             bdr = fill;
-            fg = QColor("#0b0f17");
+            fg = themeOnColor(theme_, danger ? "onRed" : "onAccent", fill);
         }
         painter->setPen(QPen(bdr, 1.0));
         painter->setBrush(fill);
@@ -624,6 +624,9 @@ void DsIslandItem::mouseDoubleClickEvent(QGraphicsSceneMouseEvent* event) {
 
 void DsIslandItem::setTheme(const Theme& theme) {
     theme_ = theme;
+    for (auto& [_, ns] : nodes_) {
+        if (ns.item) ns.item->setTheme(theme);
+    }
     rebuildStaticDecorations();
     updateEdgePaths();
     update();

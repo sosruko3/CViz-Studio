@@ -130,7 +130,7 @@ void NodeCardItem::paint(QPainter* painter, const QStyleOptionGraphicsItem*, QWi
         painter->drawRoundedRect(badgeR, 4.0, 4.0);
         QFont lf("Inter", 6, QFont::Bold);
         painter->setFont(lf);
-        painter->setPen(QColor("#ffffff"));
+        painter->setPen(themeOnColor(theme_, "onRed", leakCol));
         painter->drawText(badgeR, Qt::AlignCenter, "LEAK");
     }
 
@@ -265,15 +265,22 @@ void NodeCardItem::paint(QPainter* painter, const QStyleOptionGraphicsItem*, QWi
         const qreal th = 18.0;
         const QRectF tagRect((size_.width() - tw) / 2.0, -th - 6.0, tw, th);
 
+        const QColor greenCol = themeColor(theme_, "green", QColor("#34d399"));
         QLinearGradient pillGrad(tagRect.topLeft(), tagRect.bottomRight());
-        pillGrad.setColorAt(0.0, themeColor(theme_, "green", QColor("#34d399")));
+        pillGrad.setColorAt(0.0, greenCol);
         pillGrad.setColorAt(1.0, accent);
 
         painter->setPen(Qt::NoPen);
         painter->setBrush(pillGrad);
         painter->drawRoundedRect(tagRect, 9.0, 9.0);
 
-        painter->setPen(QColor("#0b1120"));
+        const QColor pillDarkInk = theme_.isDark
+            ? themeColor(theme_, "bg0", QColor("#0b1120"))
+            : QColor("#0b1120");
+        const QColor pillFg = theme_.colors.contains("onPill")
+            ? themeColor(theme_, "onPill")
+            : contrastForegroundForPair(greenCol, accent, QColor("#ffffff"), pillDarkInk);
+        painter->setPen(pillFg);
         painter->drawText(tagRect, Qt::AlignCenter, joined);
     }
 }

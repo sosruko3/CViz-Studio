@@ -129,6 +129,7 @@ target_link_libraries(cviz_core PRIVATE cviz_build_options)
 
 # Layer 2: Qt6::Core backend services
 add_library(cviz_backend STATIC
+  src/backend/ColorContrast.hpp
   src/backend/ThemeManager.hpp
   src/backend/ThemeManager.cpp
   src/backend/CompilerRunner.hpp
@@ -234,5 +235,12 @@ set_tests_properties(layout_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscr
 add_executable(stress_bench tests/stress_bench.cpp)
 target_link_libraries(stress_bench PRIVATE cviz_ui cviz_build_options)
 target_compile_definitions(stress_bench PRIVATE
+  CVIZ_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
+)
+
+# Offscreen visual theme snapshot generator (QT_QPA_PLATFORM=offscreen ./build/theme_snapshots <out_dir>)
+add_executable(theme_snapshots tests/theme_snapshots.cpp)
+target_link_libraries(theme_snapshots PRIVATE cviz_ui cviz_build_options)
+target_compile_definitions(theme_snapshots PRIVATE
   CVIZ_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
 )

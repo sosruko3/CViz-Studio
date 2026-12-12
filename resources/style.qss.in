@@ -71,7 +71,7 @@ QPushButton:pressed, QToolButton:pressed {
 QPushButton:checked, QToolButton:checked {
   background-color: {{accentStrong}};
   border-color: {{accent}};
-  color: #ffffff;
+  color: {{onAccentStrong}};
 }
 
 QPushButton#CompactModeBtn {
@@ -93,19 +93,19 @@ QPushButton#CompactModeBtn:hover {
 QPushButton#CompactModeBtn:checked {
   background-color: {{accentStrong}};
   border-color: {{accent}};
-  color: #ffffff;
+  color: {{onAccentStrong}};
 }
 
 QPushButton#PrimaryButton {
   background-color: {{accentStrong}};
   border-color: {{accent}};
-  color: #ffffff;
+  color: {{onAccentStrong}};
   font-weight: 600;
 }
 
 QPushButton#PrimaryButton:hover {
   background-color: {{accent}};
-  color: #0b0f17;
+  color: {{onAccent}};
 }
 
 QPushButton#DangerButton {
@@ -141,7 +141,7 @@ QComboBox QAbstractItemView {
   color: {{text0}};
   border: 1px solid {{borderStrong}};
   selection-background-color: {{accentStrong}};
-  selection-color: #ffffff;
+  selection-color: {{onAccentStrong}};
 }
 
 QListWidget, QTableWidget, QPlainTextEdit {
@@ -281,19 +281,20 @@ QPushButton#IconToolButton:hover, QToolButton#IconToolButton:hover {
 QPushButton#IconToolButton:checked, QToolButton#IconToolButton:checked {
   background-color: {{accentStrong}};
   border-color: {{accent}};
-  color: #ffffff;
+  color: {{onAccentStrong}};
 }
 
 QPushButton#RunIconButton {
   background-color: {{accentStrong}};
   border: 1px solid {{accent}};
   border-radius: 5px;
-  color: #ffffff;
+  color: {{onAccentStrong}};
   padding: 2px;
 }
 
 QPushButton#RunIconButton:hover {
   background-color: {{accent}};
+  color: {{onAccent}};
 }
 
 QPushButton#CancelIconButton {
@@ -354,7 +355,7 @@ QMenu::item {
 
 QMenu::item:selected {
   background-color: {{accentStrong}};
-  color: #ffffff;
+  color: {{onAccentStrong}};
 }
 
 QMenu::separator {
@@ -398,7 +399,7 @@ QFrame#IslandActionStrip[embedded="true"] QPushButton#IconToolButton:hover {
 QFrame#IslandActionStrip[embedded="true"] QPushButton#IconToolButton:checked {
   background-color: {{accentStrong}};
   border-color: {{accent}};
-  color: #ffffff;
+  color: {{onAccentStrong}};
 }
 
 QFrame#IslandActionStrip[embedded="true"] QToolButton#IconMenuButton {
@@ -506,7 +507,7 @@ QPushButton#WingNotch:hover {
 QPushButton#WingNotch:checked {
   background-color: {{accentStrong}};
   border-color: {{accent}};
-  color: #ffffff;
+  color: {{onAccentStrong}};
 }
 
 QPushButton#ConsoleToggleBar {
@@ -537,5 +538,5 @@ QPushButton#BackToContentPill {
 
 QPushButton#BackToContentPill:hover {
   background-color: {{accentStrong}};
-  color: #ffffff;
+  color: {{onAccentStrong}};
 }

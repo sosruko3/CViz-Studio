@@ -1,4 +1,5 @@
 #include "backend/ThemeManager.hpp"
+#include "backend/ColorContrast.hpp"
 
 #include <QDir>
 #include <QFile>
@@ -41,6 +42,42 @@ void ThemeManager::loadThemes(const QString& themesDir) {
         for (auto it = colorsObj.begin(); it != colorsObj.end(); ++it) {
             t.colors.insert(it.key(), it.value().toString());
         }
+
+        const QString darkInk = t.isDark
+            ? t.colors.value(QStringLiteral("bg0"), QStringLiteral("#0b1120"))
+            : QStringLiteral("#0b1120");
+        const QString lightInk = QStringLiteral("#ffffff");
+        auto ensureDerived = [&](const QString& onKey, const QString& derivedHex) {
+            if (!t.colors.contains(onKey)) {
+                t.colors.insert(onKey, derivedHex);
+            }
+        };
+        ensureDerived(
+            QStringLiteral("onAccent"),
+            pickContrastHex(t.colors.value(QStringLiteral("accent")), lightInk, darkInk)
+        );
+        ensureDerived(
+            QStringLiteral("onAccentStrong"),
+            pickContrastHex(t.colors.value(QStringLiteral("accentStrong")), lightInk, darkInk)
+        );
+        ensureDerived(
+            QStringLiteral("onRed"),
+            pickContrastHex(t.colors.value(QStringLiteral("red")), lightInk, darkInk)
+        );
+        ensureDerived(
+            QStringLiteral("onGreen"),
+            pickContrastHex(t.colors.value(QStringLiteral("green")), lightInk, darkInk)
+        );
+        ensureDerived(
+            QStringLiteral("onPill"),
+            pickContrastHexForPair(
+                t.colors.value(QStringLiteral("green")),
+                t.colors.value(QStringLiteral("accent")),
+                lightInk,
+                darkInk
+            )
+        );
+
         themes_.push_back(std::move(t));
     }
 }

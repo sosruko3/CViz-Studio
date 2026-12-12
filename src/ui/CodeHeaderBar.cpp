@@ -134,12 +134,12 @@ void CodeHeaderBar::updateStatusStyle() {
 
 void CodeHeaderBar::updateIcons() {
     const QColor fg = themeColor(theme_, "text1", QColor("#cbd5e1"));
-    const QColor fgActive("#ffffff");
+    const QColor fgRun = themeOnColor(theme_, "onAccentStrong", themeColor(theme_, "accentStrong", QColor("#0284c7")));
 
     btnNew_->setIcon(makeUiIcon(UiIcon::Plus, fg, 13));
     btnRunCancel_->setIcon(
-        running_ ? makeUiIcon(UiIcon::Stop, themeColor(theme_, "text0", fgActive), 13)
-                 : makeUiIcon(UiIcon::Play, fgActive, 13)
+        running_ ? makeUiIcon(UiIcon::Stop, themeColor(theme_, "text0", fgRun), 13)
+                 : makeUiIcon(UiIcon::Play, fgRun, 13)
     );
 }
 

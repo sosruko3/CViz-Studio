@@ -39,6 +39,7 @@ public:
     );
 
     void setSelectionState(bool isSelected, bool isSelectionDimmed);
+    void setTheme(const Theme& theme) { theme_ = theme; update(); }
 
     const QString& address() const { return addr_; }
     QString nodeType() const { return QString::fromStdString(node_.type); }

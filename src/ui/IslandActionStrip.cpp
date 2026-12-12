@@ -297,13 +297,13 @@ void IslandActionStrip::applyTheme(const Theme& theme) {
 
 void IslandActionStrip::updateIcons() {
     const QColor fg = themeColor(theme_, "text1", QColor("#cbd5e1"));
-    const QColor fgActive("#ffffff");
+    const QColor fgActive = themeOnColor(theme_, "onAccentStrong", themeColor(theme_, "accentStrong", QColor("#0284c7")));
 
     btnRunCancel_->setIcon(
         running_ ? makeUiIcon(UiIcon::Stop, themeColor(theme_, "text0", fgActive), 15)
                  : makeUiIcon(UiIcon::Play, fgActive, 15)
     );
-    btnPin_->setIcon(makeUiIcon(UiIcon::Pin, fg, 15));
+    btnPin_->setIcon(makeUiIcon(UiIcon::Pin, btnPin_->isChecked() ? fgActive : fg, 15));
     btnMinimap_->setIcon(makeUiIcon(UiIcon::Minimap, btnMinimap_->isChecked() ? fgActive : fg, 15));
     btnWorldMenu_->setIcon(makeUiIcon(UiIcon::World, fg, 15));
     btnViewMenu_->setIcon(makeUiIcon(UiIcon::ViewEye, fg, 15));

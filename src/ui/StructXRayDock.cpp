@@ -61,7 +61,7 @@ void StructByteGridWidget::paintEvent(QPaintEvent*) {
         themeColor(theme_, "purple", QColor("#c084fc")),
         themeColor(theme_, "amber", QColor("#fbbf24")),
         themeColor(theme_, "edgeForward", QColor("#60a5fa")),
-        QColor("#f472b6"),
+        themeColor(theme_, "syntaxPreproc", QColor("#f472b6")),
     };
 
     p.fillRect(rect(), bg);
