@@ -224,6 +224,12 @@ add_executable(core_tests tests/core_tests.cpp)
 target_link_libraries(core_tests PRIVATE cviz_core cviz_build_options)
 add_test(NAME core_tests COMMAND core_tests)
 
+# UI wing layout geometry & regression tests (offscreen QPA)
+add_executable(layout_tests tests/layout_tests.cpp)
+target_link_libraries(layout_tests PRIVATE cviz_ui cviz_build_options)
+add_test(NAME layout_tests COMMAND layout_tests)
+set_tests_properties(layout_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 # Stress & 120Hz frame-budget benchmark (manual run: ./build/stress_bench)
 add_executable(stress_bench tests/stress_bench.cpp)
 target_link_libraries(stress_bench PRIVATE cviz_ui cviz_build_options)

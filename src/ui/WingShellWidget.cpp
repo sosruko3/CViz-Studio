@@ -343,7 +343,9 @@ void WingShellWidget::mouseMoveEvent(QMouseEvent* event) {
         nextW = std::clamp(nextW, minWidthPx_, 1200);
         nextH = std::clamp(nextH, 150, maxH);
 
-        emit outerResized(QSize(nextW, nextH));
+        const bool widthEdited = (activeResizeMask_ & (EdgeLeft | EdgeRight)) != 0;
+        const bool heightEdited = (activeResizeMask_ & (EdgeTop | EdgeBottom)) != 0;
+        emit outerResized(QSize(nextW, nextH), widthEdited, heightEdited);
         event->accept();
         return;
     }

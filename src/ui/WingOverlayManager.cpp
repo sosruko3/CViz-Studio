@@ -132,13 +132,34 @@ WingOverlayManager::WingOverlayManager(QGraphicsView* view, QObject* parent)
         connect(wings_[static_cast<size_t>(i)], &WingShellWidget::collapseRequested, this, [this, i]() {
             setWingOpen(i, false, true);
         });
-        connect(wings_[static_cast<size_t>(i)], &WingShellWidget::outerResized, this, [this, i](const QSize& sz) {
-            state_.wings[static_cast<size_t>(i)].width = sz.width();
-            state_.wings[static_cast<size_t>(i)].height = sz.height();
+        connect(wings_[static_cast<size_t>(i)], &WingShellWidget::outerResized, this, [this, i](const QSize& sz, bool widthEdited, bool heightEdited) {
+            auto& slot = state_.wings[static_cast<size_t>(i)];
+            if (widthEdited) {
+                int nextW = sz.width();
+                if (isHorizontalSide(slot.side) && view_ && lastActiveIsland_) {
+                    const QRect cardRect = view_->mapFromScene(lastActiveIsland_->frameRectScene()).boundingRect();
+                    int sibCount = 0;
+                    for (int k = 0; k < kNumWings; ++k) {
+                        if (k != i && state_.wings[static_cast<size_t>(k)].open &&
+                            state_.wings[static_cast<size_t>(k)].side == slot.side) {
+                            ++sibCount;
+                        }
+                    }
+                    const int minW = (i == 1) ? 300 : 200;
+                    const int sibReserve = sibCount * (160 + kOpenWingGapPx);
+                    const int maxAllowed = std::max(minW, cardRect.width() - sibReserve);
+                    nextW = std::min(nextW, maxAllowed);
+                }
+                slot.width = nextW;
+            }
+            if (heightEdited) {
+                slot.height = sz.height();
+            }
             emit wingStateChanged(state_);
         });
         connect(wings_[static_cast<size_t>(i)], &WingShellWidget::resizeFinished, this, [this]() {
             scheduleSaveState();
+            emit wingVisibilityAutoPanRequested(-1, true);
         });
         connect(wings_[static_cast<size_t>(i)], &WingShellWidget::headerDragStarted, this, [this, i]() {
             onHeaderDragStarted(i);
@@ -316,7 +337,7 @@ std::array<QRect, kNumWings> WingOverlayManager::computeAllWingRects(
     const QRect& cardRect,
     int vpW,
     int vpH,
-    bool clampToFlanks,
+    bool clampToViewport,
     int ignoreIdx
 ) {
     std::array<QRect, kNumWings> out{};
@@ -325,8 +346,7 @@ std::array<QRect, kNumWings> WingOverlayManager::computeAllWingRects(
     const bool showPlayer = cardRect.width() >= 220;
     const int bottomAnchorY = showPlayer ? (cardRect.bottom() + 2 + 32) : cardRect.bottom();
 
-    // Compute Left and Right flanks first so horizontal rows can dodge them cleanly
-    int rightFlankMinX = vpW - 8;
+    // Left and Right flanks: stack vertically from cardRect.top()
     for (int sideInt = 0; sideInt < 2; ++sideInt) {
         const auto side = static_cast<WingSide>(sideInt);
         std::vector<int> list;
@@ -345,20 +365,26 @@ std::array<QRect, kNumWings> WingOverlayManager::computeAllWingRects(
         int curY = cardRect.top();
         for (int idx : list) {
             const auto& slot = st.wings[static_cast<size_t>(idx)];
-            const int w = std::min(slot.width, maxWingW);
-            const int h = std::min(slot.height, maxWingH);
+            int w = std::min(slot.width, maxWingW);
+            int h = std::min(slot.height, maxWingH);
+            if (clampToViewport) {
+                const int maxAvailH = std::max(120, vpH - 4 - curY);
+                h = std::min(h, maxAvailH);
+                if (side == WingSide::Left) {
+                    w = std::min(w, std::max(160, cardRect.left() - kOpenWingGapPx - 4));
+                } else {
+                    w = std::min(w, std::max(160, vpW - 4 - (cardRect.right() + kOpenWingGapPx + 1)));
+                }
+            }
             const int x = (side == WingSide::Left)
                               ? (cardRect.left() - kOpenWingGapPx - w)
                               : (cardRect.right() + kOpenWingGapPx + 1);
             out[static_cast<size_t>(idx)] = QRect(x, curY, w, h);
-            if (side == WingSide::Right) {
-                rightFlankMinX = std::min(rightFlankMinX, x - kOpenWingGapPx);
-            }
             curY += h + kOpenWingGapPx;
         }
     }
 
-    // Compute Bottom and Top side-by-side rows
+    // Bottom and Top side-by-side rows: strictly bounded within [cardRect.left(), cardRect.right()]
     for (int sideInt = 2; sideInt < 4; ++sideInt) {
         const auto side = static_cast<WingSide>(sideInt);
         std::vector<int> list;
@@ -375,22 +401,51 @@ std::array<QRect, kNumWings> WingOverlayManager::computeAllWingRects(
         });
         if (list.empty()) continue;
 
-        int totalRowW = 0;
-        for (size_t k = 0; k < list.size(); ++k) {
-            const auto& slot = st.wings[static_cast<size_t>(list[k])];
-            totalRowW += std::min(slot.width, maxWingW);
-            if (k > 0) totalRowW += kOpenWingGapPx;
+        const int n = static_cast<int>(list.size());
+        const int gapsW = (n - 1) * kOpenWingGapPx;
+        const int availRowW = std::max(n * 120, cardRect.width() - gapsW);
+
+        std::vector<int> widths(static_cast<size_t>(n));
+        int sumPrefW = 0;
+        for (int k = 0; k < n; ++k) {
+            const int pw = std::min(st.wings[static_cast<size_t>(list[static_cast<size_t>(k)])].width, maxWingW);
+            widths[static_cast<size_t>(k)] = pw;
+            sumPrefW += pw;
+        }
+
+        if (sumPrefW > availRowW) {
+            const int floorW = std::min(160, availRowW / n);
+            const int extraAvail = std::max(0, availRowW - n * floorW);
+            int sumExcess = 0;
+            for (int k = 0; k < n; ++k) {
+                sumExcess += std::max(0, widths[static_cast<size_t>(k)] - floorW);
+            }
+            int usedW = 0;
+            for (int k = 0; k < n; ++k) {
+                if (k == n - 1) {
+                    widths[static_cast<size_t>(k)] = std::max(floorW, availRowW - usedW);
+                } else {
+                    const int ex = std::max(0, widths[static_cast<size_t>(k)] - floorW);
+                    const int add = (sumExcess > 0) ? ((extraAvail * ex) / sumExcess) : (extraAvail / n);
+                    widths[static_cast<size_t>(k)] = floorW + add;
+                    usedW += widths[static_cast<size_t>(k)];
+                }
+            }
         }
 
         int curX = cardRect.left();
-        if (clampToFlanks && curX + totalRowW > rightFlankMinX) {
-            curX = std::max(8, rightFlankMinX - totalRowW);
-        }
-
-        for (int idx : list) {
+        for (int k = 0; k < n; ++k) {
+            const int idx = list[static_cast<size_t>(k)];
             const auto& slot = st.wings[static_cast<size_t>(idx)];
-            const int w = std::min(slot.width, maxWingW);
-            const int h = std::min(slot.height, maxWingH);
+            const int w = widths[static_cast<size_t>(k)];
+            int h = std::min(slot.height, maxWingH);
+            if (clampToViewport) {
+                if (side == WingSide::Bottom) {
+                    h = std::min(h, std::max(120, vpH - 4 - (bottomAnchorY + kOpenWingGapPx)));
+                } else {
+                    h = std::min(h, std::max(120, cardRect.top() - kOpenWingGapPx - 4));
+                }
+            }
             const int y = (side == WingSide::Bottom)
                               ? (bottomAnchorY + kOpenWingGapPx)
                               : (cardRect.top() - kOpenWingGapPx - h);
@@ -759,7 +814,7 @@ void WingOverlayManager::reposition(DsIslandItem* activeIsland) {
             if (!openList.empty()) {
                 const QRect& lastOpen = wingRects[static_cast<size_t>(openList.back())];
                 const int afterX = lastOpen.right() + 9;
-                if (afterX + groupW <= vpW - 4) {
+                if (afterX + groupW <= cardRect.right() + 1) {
                     startX = afterX;
                 } else {
                     const int outerY = (side == WingSide::Bottom)
@@ -813,7 +868,7 @@ QMargins WingOverlayManager::computeWingsMarginsPx() const {
     int left = 0;
     int right = 0;
     int top = 0;
-    int bottom = 36; // MiniPlayer (32px + 2px gap + 2px pad)
+    int bottom = 34; // MiniPlayer (32px + 2px gap)
 
     for (int i = 0; i < kNumWings; ++i) {
         const auto& slot = state_.wings[static_cast<size_t>(i)];
@@ -830,7 +885,7 @@ QMargins WingOverlayManager::computeWingsMarginsPx() const {
                     top = std::max(top, hypoCard.top() - r.top());
                     break;
                 case WingSide::Bottom:
-                    bottom = std::max(bottom, r.bottom() - hypoCard.bottom() + 2);
+                    bottom = std::max(bottom, r.bottom() - hypoCard.bottom());
                     break;
             }
         } else {
@@ -845,7 +900,7 @@ QMargins WingOverlayManager::computeWingsMarginsPx() const {
 
 bool WingOverlayManager::openFootprintFitsViewport(const DsIslandItem* activeIsland) const {
     if (!view_ || !activeIsland) return true;
-    const QRect vp = view_->viewport()->rect().adjusted(12, 12, -12, -12);
+    const QRect vp = view_->viewport()->rect().adjusted(3, 3, -3, -3);
     const QRect cardRect = view_->mapFromScene(activeIsland->frameRectScene()).boundingRect();
     return vp.contains(computeOpenUnionRect(cardRect));
 }

@@ -538,7 +538,7 @@ void WorldCanvasView::animateCameraTo(qreal targetScale, const QPointF& targetCe
 
 QPointF WorldCanvasView::computeBalancedSceneCenter(const QRectF& cardSceneRect, qreal scale) const {
     const QRect vp = viewport()->rect();
-    const QRect safeVp = vp.adjusted(8, 8, -8, -8);
+    const QRect safeVp = vp.adjusted(3, 3, -3, -3);
     const qreal s = std::max<qreal>(0.15, scale);
     const qreal cardW = cardSceneRect.width() * s;
     const qreal cardH = cardSceneRect.height() * s;
@@ -585,13 +585,13 @@ void WorldCanvasView::fitRectWithMargins(const QRectF& cardSceneRect, const QMar
     if (cardSceneRect.isEmpty() || viewport()->width() <= 0 || viewport()->height() <= 0) return;
 
     const QRect vp = viewport()->rect();
-    const QRect safeVp = vp.adjusted(8, 8, -8, -8);
+    const QRect safeVp = vp.adjusted(3, 3, -3, -3);
     const qreal availW = std::max(260.0, static_cast<qreal>(safeVp.width() - marginsPx.left() - marginsPx.right()));
     const qreal availH = std::max(200.0, static_cast<qreal>(safeVp.height() - marginsPx.top() - marginsPx.bottom()));
 
-    // Fill optimal space cleanly between open flanks (soft 1.15x ceiling keeps HiDPI chrome crisp)
+    // Fill optimal space cleanly between open flanks (soft 1.45x ceiling keeps HiDPI chrome crisp)
     const qreal rawScale = std::min(availW / cardSceneRect.width(), availH / cardSceneRect.height());
-    const qreal targetScale = std::clamp(rawScale, 0.45, 1.15);
+    const qreal targetScale = std::clamp(rawScale, 0.45, 1.45);
 
     animateCameraTo(targetScale, computeBalancedSceneCenter(cardSceneRect, targetScale), smooth);
 }
@@ -620,9 +620,14 @@ void WorldCanvasView::autoPanForWingChange(int /*wingIndex*/, bool opened) {
     DsIslandItem* isl = islands_.value(activeIslandId_, nullptr);
     if (!isl || !wings_ || !isVisible()) return;
 
+    if (autoFitEnabled_) {
+        fitActiveIsland(true);
+        return;
+    }
+
     const QRectF cardScene = isl->frameRectScene();
     const QRect vp = viewport()->rect();
-    const QRect safeVp = vp.adjusted(8, 8, -8, -8);
+    const QRect safeVp = vp.adjusted(3, 3, -3, -3);
     const qreal curScale = std::clamp(transform().m11(), 0.45, 3.0);
 
     if (!opened) {
@@ -644,7 +649,7 @@ void WorldCanvasView::autoPanForWingChange(int /*wingIndex*/, bool opened) {
     const qreal fitScale = std::clamp(
         std::min(availW / cardScene.width(), availH / cardScene.height()),
         0.45,
-        std::min<qreal>(curScale, 1.15)
+        std::min<qreal>(curScale, 1.45)
     );
     const qreal s = (unionPx.width() <= safeVp.width() && unionPx.height() <= safeVp.height()) ? curScale : fitScale;
     animateCameraTo(s, computeBalancedSceneCenter(cardScene, s), true);

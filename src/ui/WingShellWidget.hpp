@@ -38,7 +38,7 @@ public:
 signals:
     void tabChanged(int idx);
     void collapseRequested();
-    void outerResized(const QSize& newSize);
+    void outerResized(const QSize& newSize, bool widthEdited, bool heightEdited);
     void resizeFinished();
     void headerDragStarted();
     void headerDragMoved(const QPoint& globalPos);

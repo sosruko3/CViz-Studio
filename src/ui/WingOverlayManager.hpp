@@ -89,7 +89,7 @@ private:
         const QRect& cardRect,
         int vpW,
         int vpH,
-        bool clampToFlanks,
+        bool clampToViewport,
         int ignoreIdx = -1
     );
     static WingSlotState adaptSlotForSide(WingSlotState slot, int wingIdx, WingSide newSide, int vpW, int vpH);
