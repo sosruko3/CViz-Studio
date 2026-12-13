@@ -8,8 +8,10 @@
 
 namespace cviz {
 
-WorkspaceManager::WorkspaceManager(QString workspaceDir, QObject* parent)
-    : QObject(parent), workspaceDir_(QDir(workspaceDir).absolutePath()) {
+WorkspaceManager::WorkspaceManager(QString workspaceDir, QString templatesDir, QObject* parent)
+    : QObject(parent)
+    , workspaceDir_(QDir(workspaceDir).absolutePath())
+    , templatesDir_(templatesDir.isEmpty() ? QString{} : QDir(templatesDir).absolutePath()) {
     QDir().mkpath(workspaceDir_);
     cachedTargets_ = listTargets();
 
@@ -85,7 +87,7 @@ QStringList WorkspaceManager::targetSourceFiles(const QString& targetPath) const
 }
 
 QVector<StarterTemplate> WorkspaceManager::starterTemplates() const {
-    return defaultStarterTemplates();
+    return loadStarterTemplates(templatesDir_);
 }
 
 void WorkspaceManager::refreshWatchedPaths() {
@@ -202,7 +204,7 @@ bool WorkspaceManager::createTargetFromTemplate(
             return false;
         }
         QDir pd(dest);
-        for (const auto& [fn, code] : multiFileStarterFiles()) {
+        for (const auto& [fn, code] : loadMultiFileStarter(templatesDir_)) {
             if (!saveFileAtomic(pd.filePath(fn), code, errorOut)) {
                 return false;
             }

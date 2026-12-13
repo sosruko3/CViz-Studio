@@ -1,0 +1,13 @@
+[
+  { "id": "binary", "label": "Binary Tree / BST / AVL (.c)", "defaultExt": ".c", "file": "binary.c" },
+  { "id": "rbtree", "label": "Red-Black / Parent-Pointer Tree (.c)", "defaultExt": ".c", "file": "rbtree.c" },
+  { "id": "dll_bst", "label": "In-Place DLL -> Balanced BST (.c)", "defaultExt": ".c", "file": "dll_bst.c" },
+  { "id": "slotmap", "label": "Slot Map (Multi-Array + Index Links) (.c)", "defaultExt": ".c", "file": "slotmap.c" },
+  { "id": "queue", "label": "Circular Queue (.c)", "defaultExt": ".c", "file": "queue.c" },
+  { "id": "stack", "label": "Dynamic Array Stack (.c)", "defaultExt": ".c", "file": "stack.c" },
+  { "id": "grid2d", "label": "2D Grid / Adjacency Matrix (.c)", "defaultExt": ".c", "file": "grid2d.c" },
+  { "id": "multi_proj", "label": "Multi-File C Project (main.c + helper.h/c)", "defaultExt": "proj", "files": ["multi_proj/list_helper.h", "multi_proj/list_helper.c", "multi_proj/main.c"] },
+  { "id": "cpp_bst", "label": "C++20 unique_ptr BST + vector (.cpp)", "defaultExt": ".cpp", "file": "cpp_bst.cpp" },
+  { "id": "blank_c", "label": "Blank C17 File (.c)", "defaultExt": ".c", "file": "blank_c.c" },
+  { "id": "blank_cpp", "label": "Blank C++20 File (.cpp)", "defaultExt": ".cpp", "file": "blank_cpp.cpp" }
+]

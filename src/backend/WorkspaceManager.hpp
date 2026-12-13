@@ -16,7 +16,7 @@ namespace cviz {
 class WorkspaceManager : public QObject {
     Q_OBJECT
 public:
-    explicit WorkspaceManager(QString workspaceDir, QObject* parent = nullptr);
+    explicit WorkspaceManager(QString workspaceDir, QString templatesDir = {}, QObject* parent = nullptr);
 
     QString workspaceDir() const { return workspaceDir_; }
     QString activeTarget() const { return activeTarget_; }
@@ -52,6 +52,7 @@ private:
     void refreshWatchedPaths();
 
     QString workspaceDir_;
+    QString templatesDir_;
     QString activeTarget_;
     QString watchedProjectDir_;
     QStringList cachedTargets_;

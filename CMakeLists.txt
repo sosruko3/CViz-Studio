@@ -228,6 +228,9 @@ add_test(NAME core_tests COMMAND core_tests)
 # UI wing layout geometry & regression tests (offscreen QPA)
 add_executable(layout_tests tests/layout_tests.cpp)
 target_link_libraries(layout_tests PRIVATE cviz_ui cviz_build_options)
+target_compile_definitions(layout_tests PRIVATE
+  CVIZ_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
+)
 add_test(NAME layout_tests COMMAND layout_tests)
 set_tests_properties(layout_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 

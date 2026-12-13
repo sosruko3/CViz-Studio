@@ -1,3 +1,4 @@
+#include "backend/StarterTemplates.hpp"
 #include "ui/AppSettingsStore.hpp"
 #include "ui/AsmDock.hpp"
 #include "ui/CallStackDock.hpp"
@@ -925,6 +926,37 @@ void testShortcutManagerAndSettingsTab() {
     }
 }
 
+void testExternalStarterTemplates() {
+    const QString tplDir = QStringLiteral(CVIZ_SOURCE_DIR) + "/resources/templates";
+    const QVector<StarterTemplate> templates = loadStarterTemplates(tplDir);
+    CHECK(templates.size() == 11);
+
+    bool sawMultiProj = false;
+    for (const auto& t : templates) {
+        CHECK(!t.id.isEmpty());
+        CHECK(!t.label.isEmpty());
+        CHECK(!t.defaultExt.isEmpty());
+        if (t.defaultExt == "proj") {
+            sawMultiProj = true;
+        } else {
+            CHECK(!t.code.isEmpty());
+        }
+    }
+    CHECK(sawMultiProj);
+
+    const auto multiFiles = loadMultiFileStarter(tplDir);
+    CHECK(multiFiles.size() == 3);
+    CHECK(multiFiles[0].first == "list_helper.h" && !multiFiles[0].second.isEmpty());
+    CHECK(multiFiles[1].first == "list_helper.c" && !multiFiles[1].second.isEmpty());
+    CHECK(multiFiles[2].first == "main.c" && !multiFiles[2].second.isEmpty());
+
+    // Fallback when directory is missing
+    const auto fallback = loadStarterTemplates("/nonexistent/cviz/templates");
+    CHECK(fallback.size() == defaultStarterTemplates().size());
+    const auto multiFallback = loadMultiFileStarter("/nonexistent/cviz/templates");
+    CHECK(multiFallback.size() == multiFileStarterFiles().size());
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -941,6 +973,7 @@ int main(int argc, char** argv) {
     testTitlebarDragWithoutActivateAndZoomThreshold();
     testTouchpadPanPinchAndMouseWheel();
     testShortcutManagerAndSettingsTab();
+    testExternalStarterTemplates();
     std::printf("All layout_tests passed!\n");
     return 0;
 }

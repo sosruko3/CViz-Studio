@@ -14,6 +14,9 @@ struct StarterTemplate {
     QString code;
 };
 
+QVector<StarterTemplate> loadStarterTemplates(const QString& templatesDir);
+QList<QPair<QString, QString>> loadMultiFileStarter(const QString& templatesDir);
+
 QVector<StarterTemplate> defaultStarterTemplates();
 QList<QPair<QString, QString>> multiFileStarterFiles();
 

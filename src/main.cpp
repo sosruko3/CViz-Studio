@@ -41,9 +41,10 @@ int main(int argc, char* argv[]) {
     const QString unbufHeader = root + "/resources/tracer/unbuf.h";
     const QString cppMemhook = root + "/resources/tracer/cviz_cpp_memhook.cpp";
     const QString workspaceDir = root + "/workspace";
+    const QString templatesDir = root + "/resources/templates";
 
     cviz::ThemeManager themeMgr(themesDir, qssTpl);
-    cviz::WorkspaceManager workspaceMgr(workspaceDir);
+    cviz::WorkspaceManager workspaceMgr(workspaceDir, templatesDir);
 
     auto tracer = std::make_unique<cviz::GdbPythonTracer>(gdbScript, unbufHeader, cppMemhook, workspaceDir);
     cviz::TraceController traceCtrl(std::move(tracer));
