@@ -341,6 +341,24 @@ void MainWindow::setupShortcuts() {
             setStepIndex(toEnd ? std::max(0, total - 1) : 0, true);
         }
     });
+    connect(shortcutMgr_, &ShortcutManager::chapterJumpRequested, this, [this](int delta) {
+        if (auto* isl = ensureActiveIslandForAction(); isl && isl->trace.has_value() && isl->timeline.has_value()) {
+            const int target = delta < 0
+                ? TimelineChapterAnalyzer::prevChapterStep(*isl->timeline, isl->stepIndex)
+                : TimelineChapterAnalyzer::nextChapterStep(*isl->timeline, isl->stepIndex);
+            setStepIndex(target, true);
+        }
+    });
+    connect(shortcutMgr_, &ShortcutManager::stepOverRequested, this, [this]() {
+        if (auto* isl = ensureActiveIslandForAction(); isl && isl->trace.has_value()) {
+            setStepIndex(TimelineChapterAnalyzer::stepOverIndex(*isl->trace, isl->stepIndex), true);
+        }
+    });
+    connect(shortcutMgr_, &ShortcutManager::stepOutRequested, this, [this]() {
+        if (auto* isl = ensureActiveIslandForAction(); isl && isl->trace.has_value()) {
+            setStepIndex(TimelineChapterAnalyzer::stepOutIndex(*isl->trace, isl->stepIndex), true);
+        }
+    });
     connect(shortcutMgr_, &ShortcutManager::cycleSpeedRequested, this, [this]() {
         if (auto* mp = canvas_->miniPlayer()) mp->cycleSpeed();
     });
@@ -502,6 +520,8 @@ void MainWindow::switchActiveIslandTarget(const QString& targetPath) {
     isl->pendingAutoSelect = true;
     isl->settings = IslandSettings{};
     isl->selection.reset();
+    isl->timeline.reset();
+    if (auto* mp = canvas_->miniPlayer()) mp->setTimelineAnalysis(nullptr);
     if (auto* item = canvas_->island(isl->id)) {
         item->setTitle(isl->title);
         item->setTargetPath(targetPath);
@@ -666,6 +686,7 @@ void MainWindow::onTraceFinished(const TraceResult& result) {
 
     isl->trace = result;
     isl->costSummary = CostAnalyzer::analyze(*isl->trace);
+    isl->timeline = TimelineChapterAnalyzer::analyze(*isl->trace);
     extractDiscoveredSchema(result);
     syncTraceXRayDocks(*isl);
     refreshIslandCostPill(*isl);
@@ -720,6 +741,7 @@ void MainWindow::onBackgroundTraceFinished(const QString& islandId, const TraceR
     isl.loading = false;
     isl.trace = result;
     isl.costSummary = CostAnalyzer::analyze(*isl.trace);
+    isl.timeline = TimelineChapterAnalyzer::analyze(*isl.trace);
     refreshIslandCostPill(isl);
 
     const QStringList files = workspaceMgr_->targetSourceFiles(isl.targetPath);
@@ -889,6 +911,9 @@ void MainWindow::syncTraceXRayDocks(const IslandSession& isl) {
         structXRayDock_->setStructLayouts({});
         codeDock_->setTraceAsm(AsmUnit{});
         codeDock_->setTraceCostSummary(nullptr);
+        if (isl.id == activeIslandId_) {
+            if (auto* mp = canvas_->miniPlayer()) mp->setTimelineAnalysis(nullptr);
+        }
         return;
     }
     const QString hash = QString::fromStdString(isl.trace->sourceHash);
@@ -898,6 +923,11 @@ void MainWindow::syncTraceXRayDocks(const IslandSession& isl) {
     codeDock_->setTraceAsm(isl.trace->asmO0);
     const CostSummary sum = isl.costSummary.value_or(CostAnalyzer::analyze(*isl.trace));
     codeDock_->setTraceCostSummary(&sum);
+    if (isl.id == activeIslandId_) {
+        if (auto* mp = canvas_->miniPlayer()) {
+            mp->setTimelineAnalysis(isl.timeline.has_value() ? &(*isl.timeline) : nullptr);
+        }
+    }
 }
 
 void MainWindow::refreshIslandCostPill(const IslandSession& isl) {

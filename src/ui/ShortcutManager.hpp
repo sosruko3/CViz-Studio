@@ -39,6 +39,9 @@ signals:
     void togglePlayRequested();
     void stepDeltaRequested(int delta);
     void stepEdgeRequested(bool toEnd);
+    void chapterJumpRequested(int delta); // -1 prev chapter, +1 next chapter
+    void stepOverRequested();
+    void stepOutRequested();
     void cycleSpeedRequested();
     void zoomDeltaRequested(int direction); // +1 zoom in, -1 zoom out
     void fitActiveIslandRequested();

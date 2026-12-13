@@ -5,6 +5,7 @@
 #include "backend/WorkspaceManager.hpp"
 #include "backend/WorldManager.hpp"
 #include "core/CostAnalyzer.hpp"
+#include "core/TimelineChapterAnalyzer.hpp"
 #include "core/TraceHistoryAnalyzer.hpp"
 #include "core/TraceModel.hpp"
 #include "ui/AsmDock.hpp"
@@ -73,6 +74,7 @@ private:
         IslandSettings settings;
         std::optional<TraceResult> trace;
         std::optional<CostSummary> costSummary;
+        std::optional<TimelineAnalysis> timeline;
 
         struct IslandSelection {
             bool isEdge = false;

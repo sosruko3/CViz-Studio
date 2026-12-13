@@ -122,6 +122,8 @@ add_library(cviz_core STATIC
   src/core/CostAnalyzer.cpp
   src/core/TraceHistoryAnalyzer.hpp
   src/core/TraceHistoryAnalyzer.cpp
+  src/core/TimelineChapterAnalyzer.hpp
+  src/core/TimelineChapterAnalyzer.cpp
 )
 target_include_directories(cviz_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_compile_features(cviz_core PUBLIC cxx_std_20)

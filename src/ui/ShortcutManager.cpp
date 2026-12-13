@@ -57,6 +57,10 @@ const QVector<ShortcutSpec>& ShortcutManager::allShortcuts() {
         {"Playback", "F8", "Global", "Step forward (+1 step, works in Editor)", true},
         {"Playback", "Shift+F7", "Global", "Fast-step backward (-10 steps)", true},
         {"Playback", "Shift+F8", "Global", "Fast-step forward (+10 steps)", true},
+        {"Playback", "[", "World", "Jump to previous timeline chapter", true},
+        {"Playback", "]", "World", "Jump to next timeline chapter", true},
+        {"Playback", "F10", "Global", "Step over current function call", true},
+        {"Playback", "Shift+F10", "Global", "Step out of current function call", true},
         {"Playback", "Home", "World", "Jump to first step", true},
         {"Playback", "End", "World", "Jump to last step", true},
         {"Playback", "S", "World", "Cycle playback speed (0.5x → 1x → 2x → 4x)", true},
@@ -155,11 +159,13 @@ bool ShortcutManager::eventFilter(QObject* watched, QEvent* event) {
             case Qt::Key_F3: emit togglePerfHudRequested(); return true;
             case Qt::Key_F7: emit stepDeltaRequested(-1); return true;
             case Qt::Key_F8: emit stepDeltaRequested(1); return true;
+            case Qt::Key_F10: emit stepOverRequested(); return true;
             default: break;
         }
     } else if (mods == Qt::ShiftModifier) {
         if (key == Qt::Key_F7) { emit stepDeltaRequested(-10); return true; }
         if (key == Qt::Key_F8) { emit stepDeltaRequested(10); return true; }
+        if (key == Qt::Key_F10) { emit stepOutRequested(); return true; }
     } else if (mods == Qt::ControlModifier) {
         if (const int wi = wingIndexForKey(key); wi >= 0) {
             emit toggleWingRequested(wi);
@@ -222,6 +228,8 @@ bool ShortcutManager::eventFilter(QObject* watched, QEvent* event) {
             case Qt::Key_Space: emit togglePlayRequested(); return true;
             case Qt::Key_Left: emit stepDeltaRequested(-1); return true;
             case Qt::Key_Right: emit stepDeltaRequested(1); return true;
+            case Qt::Key_BracketLeft: emit chapterJumpRequested(-1); return true;
+            case Qt::Key_BracketRight: emit chapterJumpRequested(1); return true;
             case Qt::Key_Home: emit stepEdgeRequested(false); return true;
             case Qt::Key_End: emit stepEdgeRequested(true); return true;
             case Qt::Key_F: emit fitActiveIslandRequested(); return true;

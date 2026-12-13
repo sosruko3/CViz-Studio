@@ -1,4 +1,5 @@
 #include "backend/StarterTemplates.hpp"
+#include "core/TimelineChapterAnalyzer.hpp"
 #include "ui/AppSettingsStore.hpp"
 #include "ui/AsmDock.hpp"
 #include "ui/CallStackDock.hpp"
@@ -6,6 +7,7 @@
 #include "ui/CodeHeaderBar.hpp"
 #include "ui/ConsoleVarsDock.hpp"
 #include "ui/DsIslandItem.hpp"
+#include "ui/IslandMiniPlayer.hpp"
 #include "ui/RegistersDock.hpp"
 #include "ui/SettingsDialog.hpp"
 #include "ui/ShortcutManager.hpp"
@@ -820,12 +822,17 @@ void testShortcutManagerAndSettingsTab() {
     std::vector<int> steps;
     std::vector<int> zooms;
     std::vector<int> cycles;
+    std::vector<int> chapters;
     int settingsCnt = 0, newFileCnt = 0, resetCnt = 0, speedCnt = 0;
     int fitCnt = 0, collapseCnt = 0, playCnt = 0, runCnt = 0, edEscCnt = 0;
+    int stepOverCnt = 0, stepOutCnt = 0;
 
     QObject::connect(&mgr, &ShortcutManager::toggleWingRequested, [&](int i) { wingsToggled.push_back(i); });
     QObject::connect(&mgr, &ShortcutManager::flipDualWingRequested, [&](int i) { flippedDuals.push_back(i); });
     QObject::connect(&mgr, &ShortcutManager::stepDeltaRequested, [&](int d) { steps.push_back(d); });
+    QObject::connect(&mgr, &ShortcutManager::chapterJumpRequested, [&](int d) { chapters.push_back(d); });
+    QObject::connect(&mgr, &ShortcutManager::stepOverRequested, [&]() { ++stepOverCnt; });
+    QObject::connect(&mgr, &ShortcutManager::stepOutRequested, [&]() { ++stepOutCnt; });
     QObject::connect(&mgr, &ShortcutManager::zoomDeltaRequested, [&](int d) { zooms.push_back(d); });
     QObject::connect(&mgr, &ShortcutManager::cycleIslandRequested, [&](int d) { cycles.push_back(d); });
     QObject::connect(&mgr, &ShortcutManager::openSettingsRequested, [&]() { ++settingsCnt; });
@@ -886,6 +893,13 @@ void testShortcutManagerAndSettingsTab() {
     sendKey(center, Qt::Key_Backtab, Qt::ShiftModifier);
     CHECK((cycles == std::vector<int>{1, -1}));
 
+    sendKey(center, Qt::Key_BracketLeft);
+    sendKey(center, Qt::Key_BracketRight);
+    CHECK((chapters == std::vector<int>{-1, 1}));
+    sendKey(center, Qt::Key_F10);
+    sendKey(center, Qt::Key_F10, Qt::ShiftModifier);
+    CHECK(stepOverCnt == 1 && stepOutCnt == 1);
+
     // 4) Input / button guards
     btn->setFocus();
     QApplication::processEvents();
@@ -903,7 +917,9 @@ void testShortcutManagerAndSettingsTab() {
     sendKey(code->editorWidget(), Qt::Key_R, Qt::ControlModifier);
     CHECK(runCnt == 1);
     sendKey(code->editorWidget(), Qt::Key_Left, Qt::AltModifier);
+    sendKey(code->editorWidget(), Qt::Key_BracketLeft);
     CHECK(steps.size() == 6); // Alt+Left stays with editor, not stolen
+    CHECK(chapters.size() == 2); // '[' stays with editor, not stolen
 
     // 5) SettingsDialog has a Shortcuts tab populated with all specs
     AppSettings appSet;
@@ -957,6 +973,65 @@ void testExternalStarterTemplates() {
     CHECK(multiFallback.size() == multiFileStarterFiles().size());
 }
 
+void testMacroTimelineMiniPlayer() {
+    QWidget host;
+    host.resize(620, 220);
+    auto* player = new IslandMiniPlayer(&host);
+    player->setGeometry(20, 120, 560, 32);
+    host.show();
+    QApplication::processEvents();
+
+    auto mkStep = [](int idx, const std::string& fn, std::vector<std::string> st, int line, const std::string& ev = "step") {
+        TraceStep s;
+        s.step = idx;
+        s.func = fn;
+        s.line = line;
+        s.event = ev;
+        for (const auto& f : st) s.stack.push_back({f, "", line, "", "", {}, {}, {}, {}});
+        return s;
+    };
+
+    TraceResult tr;
+    tr.steps = {
+        mkStep(0, "main", {"main"}, 10),
+        mkStep(1, "insert", {"insert", "main"}, 20),
+        mkStep(2, "newNode", {"newNode", "insert", "main"}, 5),
+        mkStep(3, "main", {"main"}, 11),
+        mkStep(4, "insert", {"insert", "main"}, 20),
+        mkStep(5, "freeTree", {"freeTree", "main"}, 30, "sigsegv"),
+    };
+    const TimelineAnalysis ta = TimelineChapterAnalyzer::analyze(tr);
+    player->setTimelineAnalysis(&ta);
+    player->updatePlayback(2, 6, false, 1.0);
+    QApplication::processEvents();
+
+    // Offscreen paint sanity check
+    CHECK(!player->grab().isNull());
+
+    // Hover pill formatting on nested helper & crash step
+    player->previewStepForTest(2);
+    CHECK(player->isHoverPreviewVisible());
+    CHECK(player->hoverPreviewText().contains("insert (×2)"));
+    CHECK(player->hoverPreviewText().contains("newNode() L5"));
+
+    player->previewStepForTest(5);
+    CHECK(player->hoverPreviewText().contains("SIGSEGV"));
+
+    // Direct click-to-seek on slider seeks straight toward clicked X
+    int scrubbedTo = -1;
+    QObject::connect(player, &IslandMiniPlayer::stepScrubbed, [&](int s) { scrubbedTo = s; });
+    auto* slider = player->findChild<QSlider*>();
+    CHECK(slider != nullptr);
+    const QPointF clickPt(slider->width() - 10, slider->height() * 0.5);
+    QMouseEvent press(QEvent::MouseButtonPress, clickPt, slider->mapToGlobal(clickPt),
+                      Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(slider, &press);
+    CHECK(scrubbedTo == 5);
+
+    player->setTimelineAnalysis(nullptr);
+    CHECK(!player->isHoverPreviewVisible());
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -974,6 +1049,7 @@ int main(int argc, char** argv) {
     testTouchpadPanPinchAndMouseWheel();
     testShortcutManagerAndSettingsTab();
     testExternalStarterTemplates();
+    testMacroTimelineMiniPlayer();
     std::printf("All layout_tests passed!\n");
     return 0;
 }

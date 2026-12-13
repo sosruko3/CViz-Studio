@@ -4,6 +4,7 @@
 #include "core/DirectivesParser.hpp"
 #include "core/LayoutEngine.hpp"
 #include "core/StructXRay.hpp"
+#include "core/TimelineChapterAnalyzer.hpp"
 #include "core/TraceHistoryAnalyzer.hpp"
 #include "core/TraceModel.hpp"
 #include "core/VirtualSceneBuilder.hpp"
@@ -539,6 +540,67 @@ void testTier1TraceHistoryAnalyzer() {
     assert(eh.rewireSteps.size() == 3); // step 1 wired, step 3 -> NULL, step 4 rewired
 }
 
+void testTimelineChapterAnalyzer() {
+    auto mkStep = [](int idx, const std::string& topFunc, std::vector<std::string> callStack, int line, const std::string& ev = "step") {
+        TraceStep s;
+        s.step = idx;
+        s.func = topFunc;
+        s.line = line;
+        s.event = ev;
+        for (const auto& fn : callStack) {
+            StackFrame fr;
+            fr.func = fn;
+            fr.line = line;
+            s.stack.push_back(fr);
+        }
+        return s;
+    };
+
+    TraceResult tr;
+    tr.steps = {
+        mkStep(0, "main", {"main"}, 100),
+        mkStep(1, "main", {"main"}, 101),
+        mkStep(2, "main", {"main"}, 102),
+        mkStep(3, "insert", {"insert", "main"}, 20),
+        mkStep(4, "newNode", {"newNode", "insert", "main"}, 10),
+        mkStep(5, "insert", {"insert", "main"}, 22),
+        mkStep(6, "main", {"main"}, 103), // 1-step bridge between insert calls
+        mkStep(7, "insert", {"insert", "main"}, 20),
+        mkStep(8, "insert", {"insert", "insert", "main"}, 24),
+        mkStep(9, "main", {"main"}, 104), // 1-step bridge between insert calls
+        mkStep(10, "insert", {"insert", "main"}, 20),
+        mkStep(11, "newNode", {"newNode", "insert", "main"}, 10),
+        mkStep(12, "main", {"main"}, 105), // 1-step dispatch sliver before innerP
+        mkStep(13, "innerP", {"innerP", "main"}, 50),
+        mkStep(14, "innerP", {"innerP", "innerP", "main"}, 52),
+        mkStep(15, "freeTree", {"freeTree", "main"}, 70, "sigsegv"),
+    };
+
+    const TimelineAnalysis ta = TimelineChapterAnalyzer::analyze(tr);
+    assert(ta.chapters.size() == 4);
+    assert(ta.chapters[0].funcName == "main" && ta.chapters[0].startStep == 0 && ta.chapters[0].endStep == 2);
+    assert(ta.chapters[1].funcName == "insert" && ta.chapters[1].callCount == 3 && ta.chapters[1].startStep == 3 && ta.chapters[1].endStep == 11);
+    assert(ta.chapters[2].funcName == "innerP" && ta.chapters[2].startStep == 12 && ta.chapters[2].endStep == 14);
+    assert(ta.chapters[3].funcName == "freeTree" && ta.chapters[3].hasCrash);
+    assert(ta.crashStep == 15);
+
+    assert(TimelineChapterAnalyzer::prevChapterStep(ta, 8) == 3);
+    assert(TimelineChapterAnalyzer::prevChapterStep(ta, 3) == 0);
+    assert(TimelineChapterAnalyzer::nextChapterStep(ta, 3) == 12);
+    assert(TimelineChapterAnalyzer::stepOverIndex(tr, 3) == 5);
+    assert(TimelineChapterAnalyzer::stepOutIndex(tr, 4) == 5);
+
+    // Single-function main-only trace falls back to 1 chapter
+    TraceResult mainOnly;
+    mainOnly.steps = {
+        mkStep(0, "main", {"main"}, 5),
+        mkStep(1, "main", {"main"}, 6),
+        mkStep(2, "main", {"main"}, 7, "exit"),
+    };
+    const TimelineAnalysis single = TimelineChapterAnalyzer::analyze(mainOnly);
+    assert(single.chapters.size() == 1 && single.chapters[0].funcName == "main");
+}
+
 } // namespace
 
 int main() {
@@ -550,6 +612,7 @@ int main() {
     testMilestone2VirtualScenes();
     testMilestone3CoreAnalyzers();
     testTier1TraceHistoryAnalyzer();
+    testTimelineChapterAnalyzer();
     std::cout << "All core_tests passed!\n";
     return 0;
 }
