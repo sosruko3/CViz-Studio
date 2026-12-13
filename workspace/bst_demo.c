@@ -152,10 +152,10 @@ int main(void) {
   insert(root,200);
   insert(root,4564);
   insert(root,5);
-  
 
-  
-    
+
+
+
   Node* istenen = search(root,10);
   //insert(root,222);
   printNode(root);

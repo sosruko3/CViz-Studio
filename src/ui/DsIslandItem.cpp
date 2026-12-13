@@ -100,6 +100,14 @@ void DsIslandItem::zoomContentAround(qreal factor, const QPointF& islandLocalAnc
     update();
 }
 
+void DsIslandItem::panContentBy(const QPointF& islandLocalDelta) {
+    if (!framed_ || islandLocalDelta.isNull()) return;
+    contentPanOffset_ += islandLocalDelta;
+    autoFitContent_ = false;
+    updateContentTransform();
+    update();
+}
+
 bool DsIslandItem::isContentPointInside(const QPointF& islandLocalPos) const {
     return framed_ && contentClipRect().contains(islandLocalPos);
 }

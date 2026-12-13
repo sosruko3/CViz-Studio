@@ -26,6 +26,8 @@ public:
     explicit WorldCanvasView(QWidget* parent = nullptr);
 
     void setTheme(const Theme& theme);
+    void setInputSensitivity(double multiplier);
+    double inputSensitivity() const { return inputSensitivity_; }
     void setIslandOpacityPercent(int percent);
     int islandOpacityPercent() const { return islandOpacityPercent_; }
 
@@ -90,6 +92,7 @@ signals:
     void selectionCleared(const QString& islandId);
 
 protected:
+    bool viewportEvent(QEvent* event) override;
     void drawBackground(QPainter* painter, const QRectF& rect) override;
     void paintEvent(QPaintEvent* event) override;
     void wheelEvent(QWheelEvent* event) override;
@@ -101,6 +104,8 @@ protected:
     void showEvent(QShowEvent* event) override;
 
 private:
+    void panViewportBy(const QPointF& logicalDelta);
+    void applyCursorZoom(const QPointF& cursorViewPos, qreal factor);
     void applyCamera(qreal scale, const QPointF& sceneCenter);
     void animateCameraTo(qreal targetScale, const QPointF& targetCenter, bool smooth);
     QPointF computeBalancedSceneCenter(const QRectF& cardSceneRect, qreal scale) const;
@@ -133,6 +138,8 @@ private:
     bool pressedOnInteractiveItem_ = false;
     QPoint panStart_;
     QPoint panStartScroll_;
+    QPointF panRemainder_;
+    double inputSensitivity_ = 1.0;
 
     QTimer resizeDebounce_;
     SmoothAnimator camAnim_{this};

@@ -314,6 +314,14 @@ void IslandActionStrip::updateIcons() {
 void IslandActionStrip::mousePressEvent(QMouseEvent* event) { event->accept(); }
 void IslandActionStrip::mouseReleaseEvent(QMouseEvent* event) { event->accept(); }
 void IslandActionStrip::mouseDoubleClickEvent(QMouseEvent* event) { event->accept(); }
+bool IslandActionStrip::event(QEvent* ev) {
+    if (ev->type() == QEvent::NativeGesture) {
+        ev->accept();
+        return true;
+    }
+    return QFrame::event(ev);
+}
+
 void IslandActionStrip::wheelEvent(QWheelEvent* event) { event->accept(); }
 
 } // namespace cviz

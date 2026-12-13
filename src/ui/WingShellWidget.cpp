@@ -378,6 +378,14 @@ void WingShellWidget::mouseDoubleClickEvent(QMouseEvent* event) {
     event->accept();
 }
 
+bool WingShellWidget::event(QEvent* ev) {
+    if (ev->type() == QEvent::NativeGesture) {
+        ev->accept();
+        return true;
+    }
+    return QFrame::event(ev);
+}
+
 void WingShellWidget::wheelEvent(QWheelEvent* event) {
     event->accept();
 }

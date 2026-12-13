@@ -51,7 +51,9 @@ public:
 
     void setContentZoom(qreal zoom, bool autoFit);
     void zoomContentAround(qreal factor, const QPointF& islandLocalAnchor);
+    void panContentBy(const QPointF& islandLocalDelta);
     qreal contentZoom() const { return contentZoom_; }
+    QPointF contentPanOffset() const { return contentPanOffset_; }
     bool isAutoFitContent() const { return autoFitContent_; }
     bool isContentPointInside(const QPointF& islandLocalPos) const;
 

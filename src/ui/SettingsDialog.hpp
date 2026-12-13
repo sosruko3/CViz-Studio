@@ -58,6 +58,8 @@ private:
     QSpinBox* maxNodesSpin_ = nullptr;
     QSlider* opacitySlider_ = nullptr;
     QLabel* opacityValueLbl_ = nullptr;
+    QSlider* sensitivitySlider_ = nullptr;
+    QLabel* sensitivityValueLbl_ = nullptr;
 };
 
 } // namespace cviz

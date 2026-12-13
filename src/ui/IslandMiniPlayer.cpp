@@ -169,6 +169,14 @@ void IslandMiniPlayer::applyTheme(const Theme& theme) {
 void IslandMiniPlayer::mousePressEvent(QMouseEvent* event) { event->accept(); }
 void IslandMiniPlayer::mouseReleaseEvent(QMouseEvent* event) { event->accept(); }
 void IslandMiniPlayer::mouseDoubleClickEvent(QMouseEvent* event) { event->accept(); }
+bool IslandMiniPlayer::event(QEvent* ev) {
+    if (ev->type() == QEvent::NativeGesture) {
+        ev->accept();
+        return true;
+    }
+    return QFrame::event(ev);
+}
+
 void IslandMiniPlayer::wheelEvent(QWheelEvent* event) { event->accept(); }
 
 } // namespace cviz

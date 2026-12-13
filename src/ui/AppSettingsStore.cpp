@@ -1,6 +1,7 @@
 #include "ui/AppSettingsStore.hpp"
 
 #include <QSettings>
+#include <algorithm>
 
 namespace cviz {
 
@@ -20,6 +21,7 @@ AppSettings AppSettingsStore::load() {
     s.maxSteps = qs.value("app/maxSteps", 400).toInt();
     s.maxNodes = qs.value("app/maxNodes", 80).toInt();
     s.playbackSpeed = qs.value("app/playbackSpeed", 1.0).toDouble();
+    s.inputSensitivity = std::clamp(qs.value("app/inputSensitivity", 1.0).toDouble(), 0.5, 2.0);
     s.showCostPills = qs.value("app/showCostPills", true).toBool();
     s.showVarAddresses = qs.value("app/showVarAddresses", false).toBool();
     return s;
@@ -38,6 +40,7 @@ void AppSettingsStore::save(const AppSettings& s) {
     qs.setValue("app/maxSteps", s.maxSteps);
     qs.setValue("app/maxNodes", s.maxNodes);
     qs.setValue("app/playbackSpeed", s.playbackSpeed);
+    qs.setValue("app/inputSensitivity", s.inputSensitivity);
     qs.setValue("app/showCostPills", s.showCostPills);
     qs.setValue("app/showVarAddresses", s.showVarAddresses);
 }

@@ -110,6 +110,7 @@ const MainWindow::IslandSession* MainWindow::activeIsland() const {
 void MainWindow::setupUi() {
     canvas_ = new WorldCanvasView(this);
     canvas_->setIslandOpacityPercent(worldVisualSettings_.islandOpacityPercent);
+    canvas_->setInputSensitivity(settings_.inputSensitivity);
     canvas_->setMinimapEnabled(worldVisualSettings_.showMinimap);
     setCentralWidget(canvas_);
 
@@ -930,6 +931,7 @@ void MainWindow::onOpenSettings() {
     worldVisualSettings_.islandOpacityPercent = dlg.resultIslandOpacityPercent();
     AppSettingsStore::saveWorldVisualSettings(worldVisualSettings_);
     canvas_->setIslandOpacityPercent(worldVisualSettings_.islandOpacityPercent);
+    canvas_->setInputSensitivity(settings_.inputSensitivity);
     if (auto* isl = activeIsland()) {
         isl->settings = settings_.toIslandSettings(nextStd);
     }

@@ -117,6 +117,22 @@ SettingsDialog::SettingsDialog(
         emit islandOpacityPreview(val);
     });
 
+    auto* sensRow = new QHBoxLayout();
+    sensitivitySlider_ = new QSlider(Qt::Horizontal, grpGlobal);
+    sensitivitySlider_->setRange(50, 200);
+    sensitivitySlider_->setSingleStep(10);
+    sensitivitySlider_->setPageStep(25);
+    sensitivitySlider_->setValue(std::clamp(qRound(settings_.inputSensitivity * 100.0), 50, 200));
+    sensitivityValueLbl_ = new QLabel(QString("%1%").arg(sensitivitySlider_->value()), grpGlobal);
+    sensitivityValueLbl_->setObjectName("AccentLabel");
+    sensitivityValueLbl_->setMinimumWidth(38);
+    sensRow->addWidget(sensitivitySlider_, 1);
+    sensRow->addWidget(sensitivityValueLbl_);
+    gForm->addRow("Touchpad / Zoom Sensitivity:", sensRow);
+    connect(sensitivitySlider_, &QSlider::valueChanged, this, [this](int val) {
+        sensitivityValueLbl_->setText(QString("%1%").arg(val));
+    });
+
     chkNulls_ = new QCheckBox("Show NULL pointer stubs", grpGlobal);
     chkNulls_->setChecked(settings_.showNulls);
     chkLevels_ = new QCheckBox("Show tree level guides", grpGlobal);
@@ -275,6 +291,7 @@ SettingsDialog::SettingsDialog(
         maxStepsSpin_->setValue(def.maxSteps);
         maxNodesSpin_->setValue(def.maxNodes);
         opacitySlider_->setValue(30);
+        sensitivitySlider_->setValue(100);
         rulesTable_->setRowCount(0);
         for (const auto& r : def.colorRules) addRuleRow(r);
         linksTable_->setRowCount(0);
@@ -317,6 +334,7 @@ AppSettings SettingsDialog::resultSettings() const {
     out.showPointerTags = chkTags_->isChecked();
     out.showAllFields = chkAllFields_->isChecked();
     out.showCostPills = chkCostPills_->isChecked();
+    out.inputSensitivity = std::clamp(sensitivitySlider_->value() / 100.0, 0.5, 2.0);
 
     out.hiddenEdges.clear();
     for (const QString& p : hiddenEdgesEdit_->text().split(',', Qt::SkipEmptyParts)) {

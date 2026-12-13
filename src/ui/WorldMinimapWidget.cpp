@@ -286,6 +286,14 @@ void WorldMinimapWidget::leaveEvent(QEvent*) {
     }
 }
 
+bool WorldMinimapWidget::event(QEvent* ev) {
+    if (ev->type() == QEvent::NativeGesture) {
+        ev->accept();
+        return true;
+    }
+    return QWidget::event(ev);
+}
+
 void WorldMinimapWidget::wheelEvent(QWheelEvent* event) {
     event->accept();
 }

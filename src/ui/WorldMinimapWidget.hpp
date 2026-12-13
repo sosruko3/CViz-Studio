@@ -38,6 +38,7 @@ signals:
     void cameraPanRequested(const QPointF& sceneCenter);
 
 protected:
+    bool event(QEvent* ev) override;
     void paintEvent(QPaintEvent* event) override;
     void mousePressEvent(QMouseEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;

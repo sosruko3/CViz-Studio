@@ -1,7 +1,9 @@
 #include "ui/WorldCanvasView.hpp"
 #include "ui/ThemeColor.hpp"
 
+#include <QInputDevice>
 #include <QMouseEvent>
+#include <QNativeGestureEvent>
 #include <QPaintEvent>
 #include <QPainter>
 #include <QResizeEvent>
@@ -734,23 +736,52 @@ void WorldCanvasView::setCameraRect(const QRectF& rect) {
     applyCamera(std::min(sx, sy), rect.center());
 }
 
-void WorldCanvasView::wheelEvent(QWheelEvent* event) {
-    qreal delta = event->angleDelta().y();
-    if (delta == 0.0) delta = event->angleDelta().x();
-    if (delta == 0.0) {
-        event->ignore();
-        return;
-    }
+void WorldCanvasView::setInputSensitivity(double multiplier) {
+    inputSensitivity_ = std::clamp(multiplier, 0.5, 2.0);
+}
 
-    const bool forceWorldZoom = (event->modifiers() & Qt::ControlModifier) != 0;
-    if (!forceWorldZoom && !activeIslandId_.isEmpty()) {
+bool WorldCanvasView::viewportEvent(QEvent* event) {
+    if (event->type() == QEvent::NativeGesture) {
+        auto* ng = static_cast<QNativeGestureEvent*>(event);
+        const Qt::NativeGestureType gtype = ng->gestureType();
+        if (gtype == Qt::BeginNativeGesture || gtype == Qt::EndNativeGesture) {
+            event->accept();
+            return true;
+        }
+        if (gtype == Qt::ZoomNativeGesture) {
+            const qreal factor = std::clamp(1.0 + ng->value() * inputSensitivity_, 0.5, 2.0);
+            if (!qFuzzyCompare(factor, 1.0)) {
+                applyCursorZoom(ng->position(), factor);
+            }
+            event->accept();
+            return true;
+        }
+    }
+    return QGraphicsView::viewportEvent(event);
+}
+
+void WorldCanvasView::panViewportBy(const QPointF& logicalDelta) {
+    if (logicalDelta.isNull()) return;
+    autoFitEnabled_ = false;
+    camAnim_.stop();
+
+    panRemainder_ += logicalDelta;
+    const int stepX = static_cast<int>(std::trunc(panRemainder_.x()));
+    const int stepY = static_cast<int>(std::trunc(panRemainder_.y()));
+    panRemainder_ -= QPointF(stepX, stepY);
+
+    if (stepX != 0) horizontalScrollBar()->setValue(horizontalScrollBar()->value() - stepX);
+    if (stepY != 0) verticalScrollBar()->setValue(verticalScrollBar()->value() - stepY);
+    repositionOverlays();
+}
+
+void WorldCanvasView::applyCursorZoom(const QPointF& cursorViewPos, qreal factor) {
+    if (!activeIslandId_.isEmpty()) {
         if (DsIslandItem* activeIsl = islands_.value(activeIslandId_, nullptr)) {
-            const QPointF scenePos = mapToScene(event->position().toPoint());
+            const QPointF scenePos = mapToScene(cursorViewPos.toPoint());
             const QPointF localPos = activeIsl->mapFromScene(scenePos);
             if (activeIsl->isContentPointInside(localPos)) {
-                const qreal factor = (delta > 0.0) ? 1.15 : (1.0 / 1.15);
                 activeIsl->zoomContentAround(factor, localPos);
-                event->accept();
                 return;
             }
         }
@@ -759,11 +790,9 @@ void WorldCanvasView::wheelEvent(QWheelEvent* event) {
     autoFitEnabled_ = false;
     camAnim_.stop();
 
-    const qreal factor = (delta > 0.0) ? 1.12 : (1.0 / 1.12);
     const qreal currentScale = transform().m11();
     const qreal nextScale = std::clamp(currentScale * factor, 0.15, 3.0);
 
-    const QPointF cursorViewPos = event->position();
     const QPointF sceneBefore = mapToScene(cursorViewPos.toPoint());
 
     setTransform(QTransform::fromScale(nextScale, nextScale));
@@ -774,11 +803,83 @@ void WorldCanvasView::wheelEvent(QWheelEvent* event) {
     verticalScrollBar()->setValue(verticalScrollBar()->value() + qRound(viewDelta.y()));
 
     // Auto-unfocus into World Explore mode (hides wings & opens Minimap) when zooming out past 0.50x
-    if (delta < 0.0 && !activeIslandId_.isEmpty() && nextScale < 0.50) {
+    if (factor < 1.0 && !activeIslandId_.isEmpty() && nextScale < 0.50) {
         emit zoomedOutUnfocusRequested();
     } else {
         repositionOverlays();
     }
+}
+
+void WorldCanvasView::wheelEvent(QWheelEvent* event) {
+    const Qt::ScrollPhase phase = event->phase();
+    if (phase == Qt::ScrollBegin || phase == Qt::ScrollEnd) {
+        panRemainder_ = QPointF();
+        if (event->pixelDelta().isNull() && event->angleDelta().isNull()) {
+            event->accept();
+            return;
+        }
+    }
+
+    const bool isZoomModifier = (event->modifiers() & Qt::ControlModifier) != 0;
+    const QInputDevice* dev = event->device();
+    const bool isTouchpad = (dev && dev->type() == QInputDevice::DeviceType::TouchPad)
+                         || event->hasPixelDelta()
+                         || phase != Qt::NoScrollPhase;
+
+    if (isTouchpad && !isZoomModifier) {
+        QPointF panDelta = event->hasPixelDelta()
+            ? QPointF(event->pixelDelta())
+            : QPointF(event->angleDelta()) * 0.5;
+        if (panDelta.isNull()) {
+            event->accept();
+            return;
+        }
+        panDelta *= inputSensitivity_;
+
+        if (!activeIslandId_.isEmpty()) {
+            if (DsIslandItem* activeIsl = islands_.value(activeIslandId_, nullptr)) {
+                const QPointF scenePos = mapToScene(event->position().toPoint());
+                const QPointF localPos = activeIsl->mapFromScene(scenePos);
+                if (activeIsl->isContentPointInside(localPos)) {
+                    const qreal viewScale = std::max<qreal>(0.01, transform().m11());
+                    activeIsl->panContentBy(panDelta / viewScale);
+                    event->accept();
+                    return;
+                }
+            }
+        }
+        panViewportBy(panDelta);
+        event->accept();
+        return;
+    }
+
+    // Zoom path: mouse wheel (discrete or high-res) or Ctrl+Scroll (Windows/X11 pinch)
+    if (phase == Qt::ScrollMomentum) {
+        event->accept();
+        return;
+    }
+
+    qreal delta = event->angleDelta().y();
+    if (delta == 0.0 && event->hasPixelDelta()) {
+        delta = event->pixelDelta().y() * 2.0;
+    }
+    if (delta == 0.0) {
+        event->accept();
+        return;
+    }
+
+    bool insideActiveIsland = false;
+    if (!activeIslandId_.isEmpty()) {
+        if (DsIslandItem* activeIsl = islands_.value(activeIslandId_, nullptr)) {
+            const QPointF scenePos = mapToScene(event->position().toPoint());
+            insideActiveIsland = activeIsl->isContentPointInside(activeIsl->mapFromScene(scenePos));
+        }
+    }
+
+    const qreal base = insideActiveIsland ? 1.15 : 1.12;
+    const qreal steps = (delta / 120.0) * inputSensitivity_;
+    const qreal factor = std::pow(base, steps);
+    applyCursorZoom(event->position(), factor);
     event->accept();
 }
 

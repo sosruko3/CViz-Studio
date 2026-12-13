@@ -13,10 +13,15 @@
 #include <QApplication>
 #include <QElapsedTimer>
 #include <QEventLoop>
+#include <QInputDevice>
 #include <QMainWindow>
 #include <QMouseEvent>
+#include <QNativeGestureEvent>
+#include <QPointingDevice>
+#include <QScrollBar>
 #include <QTimer>
 #include <QWheelEvent>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <vector>
@@ -571,6 +576,188 @@ void testTitlebarDragWithoutActivateAndZoomThreshold() {
     CHECK(h.view->transform().m11() < 0.50);
 }
 
+void testTouchpadPanPinchAndMouseWheel() {
+    TestHarness h;
+    h.settle();
+
+    QPointingDevice touchpad("Test TouchPad", 99, QInputDevice::DeviceType::TouchPad,
+                             QPointingDevice::PointerType::Finger,
+                             QInputDevice::Capability::Position | QInputDevice::Capability::Scroll,
+                             5, 0);
+    QPointingDevice mouse("Test Mouse", 98, QInputDevice::DeviceType::Mouse,
+                          QPointingDevice::PointerType::Generic,
+                          QInputDevice::Capability::Position | QInputDevice::Capability::Scroll,
+                          1, 0);
+
+    // 1) World Explore 2-finger touchpad swipe pans World Map in X/Y without changing zoom scale
+    h.view->setActiveIsland("");
+    h.settle(4);
+    const QPointF outsidePt(40.0, 40.0);
+    const QPointF outsideGpt = h.view->viewport()->mapToGlobal(outsidePt.toPoint());
+    const qreal s0 = h.view->transform().m11();
+    const int hx0 = h.view->horizontalScrollBar()->value();
+    const int hy0 = h.view->verticalScrollBar()->value();
+
+    {
+        QWheelEvent b(outsidePt, outsideGpt, QPoint(), QPoint(), Qt::NoButton,
+                      Qt::NoModifier, Qt::ScrollBegin, false,
+                      Qt::MouseEventSynthesizedBySystem, &touchpad);
+        QApplication::sendEvent(h.view->viewport(), &b);
+        CHECK(b.isAccepted());
+    }
+    for (int i = 0; i < 10; ++i) {
+        QWheelEvent ev(outsidePt, outsideGpt, QPoint(12, -16), QPoint(8, -11), Qt::NoButton,
+                       Qt::NoModifier, Qt::ScrollUpdate, false,
+                       Qt::MouseEventSynthesizedBySystem, &touchpad);
+        QApplication::sendEvent(h.view->viewport(), &ev);
+        CHECK(ev.isAccepted());
+    }
+    {
+        QWheelEvent mom(outsidePt, outsideGpt, QPoint(5, -5), QPoint(3, -3), Qt::NoButton,
+                        Qt::NoModifier, Qt::ScrollMomentum, false,
+                        Qt::MouseEventSynthesizedBySystem, &touchpad);
+        QApplication::sendEvent(h.view->viewport(), &mom);
+        CHECK(mom.isAccepted());
+
+        QWheelEvent endEv(outsidePt, outsideGpt, QPoint(), QPoint(), Qt::NoButton,
+                          Qt::NoModifier, Qt::ScrollEnd, false,
+                          Qt::MouseEventSynthesizedBySystem, &touchpad);
+        QApplication::sendEvent(h.view->viewport(), &endEv);
+        CHECK(endEv.isAccepted());
+    }
+    CHECK(std::abs(h.view->transform().m11() - s0) < 1e-6);
+    CHECK(h.view->horizontalScrollBar()->value() < hx0 - 100);
+    CHECK(h.view->verticalScrollBar()->value() > hy0 + 140);
+
+    // 2) Pure pixelDelta event (angleDelta == 0) also pans cleanly
+    const int hyPure0 = h.view->verticalScrollBar()->value();
+    {
+        QWheelEvent pureEv(outsidePt, outsideGpt, QPoint(0, 25), QPoint(0, 0), Qt::NoButton,
+                           Qt::NoModifier, Qt::ScrollUpdate, false,
+                           Qt::MouseEventSynthesizedBySystem, &touchpad);
+        QApplication::sendEvent(h.view->viewport(), &pureEv);
+        CHECK(pureEv.isAccepted());
+    }
+    CHECK(h.view->verticalScrollBar()->value() == hyPure0 - 25);
+
+    // 3) Ctrl + micro-delta touchpad zoom (20 * -6 = -120 = 1 notch -> ~1/1.12x, not 88% drop)
+    //    and ScrollMomentum is ignored for zoom
+    h.view->setCameraRect(QRectF(-400, -300, 800, 600));
+    QApplication::processEvents();
+    const qreal sCtrl0 = h.view->transform().m11();
+    for (int i = 0; i < 20; ++i) {
+        QWheelEvent ev(outsidePt, outsideGpt, QPoint(0, -4), QPoint(0, -6), Qt::NoButton,
+                       Qt::ControlModifier, Qt::ScrollUpdate, false,
+                       Qt::MouseEventSynthesizedBySystem, &touchpad);
+        QApplication::sendEvent(h.view->viewport(), &ev);
+    }
+    const qreal sCtrl1 = h.view->transform().m11();
+    CHECK(std::abs(sCtrl1 - (sCtrl0 / 1.12)) < 0.02);
+    {
+        QWheelEvent momZoom(outsidePt, outsideGpt, QPoint(0, -20), QPoint(0, -60), Qt::NoButton,
+                            Qt::ControlModifier, Qt::ScrollMomentum, false,
+                            Qt::MouseEventSynthesizedBySystem, &touchpad);
+        QApplication::sendEvent(h.view->viewport(), &momZoom);
+        CHECK(momZoom.isAccepted());
+        CHECK(std::abs(h.view->transform().m11() - sCtrl1) < 1e-6);
+    }
+
+    // 4) Inside active island: 2-finger swipe pans inner graph; Pinch zooms inner graph
+    h.view->setActiveIsland("island-1");
+    h.settle(6);
+    const QPoint islandBodyPt = h.view->mapFromScene(h.isl->pos() + QPointF(160.0, 140.0));
+    const QPointF islandBodyPtF(islandBodyPt);
+    const QPointF islandBodyGpt(h.view->viewport()->mapToGlobal(islandBodyPt));
+    const qreal worldScaleBefore = h.view->transform().m11();
+    const QPointF innerPan0 = h.isl->contentPanOffset();
+    {
+        QWheelEvent innerPanEv(islandBodyPtF, islandBodyGpt, QPoint(24, 14), QPoint(18, 10),
+                               Qt::NoButton, Qt::NoModifier, Qt::ScrollUpdate, false,
+                               Qt::MouseEventSynthesizedBySystem, &touchpad);
+        QApplication::sendEvent(h.view->viewport(), &innerPanEv);
+        CHECK(innerPanEv.isAccepted());
+    }
+    CHECK(std::abs(h.view->transform().m11() - worldScaleBefore) < 1e-6);
+    CHECK((h.isl->contentPanOffset() - innerPan0).manhattanLength() > 20.0);
+
+    const qreal innerZoom0 = h.isl->contentZoom();
+    {
+        QNativeGestureEvent innerPinch(Qt::ZoomNativeGesture, &touchpad, 2,
+                                       islandBodyPtF, islandBodyPtF, islandBodyGpt,
+                                       0.20, QPointF(), 0);
+        QApplication::sendEvent(h.view->viewport(), &innerPinch);
+        CHECK(innerPinch.isAccepted());
+    }
+    CHECK(std::abs(h.view->transform().m11() - worldScaleBefore) < 1e-6);
+    CHECK(std::abs(h.isl->contentZoom() - innerZoom0 * 1.20) < 0.02);
+
+    // 5) Pinch on titlebar / outside zooms World Map and respects 0.50x auto-unfocus
+    const QPoint titlePt = h.view->mapFromScene(h.isl->pos() + QPointF(120.0, 14.0));
+    const QPointF titlePtF(titlePt);
+    const QPointF titleGpt(h.view->viewport()->mapToGlobal(titlePt));
+    int unfocusCount = 0;
+    QObject::connect(h.view, &WorldCanvasView::zoomedOutUnfocusRequested, [&]() { ++unfocusCount; });
+    const qreal worldZoom0 = h.view->transform().m11();
+    {
+        QNativeGestureEvent worldPinchIn(Qt::ZoomNativeGesture, &touchpad, 2,
+                                         titlePtF, titlePtF, titleGpt,
+                                         0.15, QPointF(), 0);
+        QApplication::sendEvent(h.view->viewport(), &worldPinchIn);
+        CHECK(worldPinchIn.isAccepted());
+    }
+    CHECK(std::abs(h.view->transform().m11() - worldZoom0 * 1.15) < 0.02);
+    for (int i = 0; i < 6 && unfocusCount == 0; ++i) {
+        QNativeGestureEvent worldPinchOut(Qt::ZoomNativeGesture, &touchpad, 2,
+                                          titlePtF, titlePtF, titleGpt,
+                                          -0.25, QPointF(), 0);
+        QApplication::sendEvent(h.view->viewport(), &worldPinchOut);
+    }
+    CHECK(unfocusCount == 1);
+
+    // 6) Discrete 120-delta mouse wheel zooms World Map outside (1.12x) and inner graph inside (1.15x)
+    h.view->setActiveIsland("island-1");
+    h.settle(6);
+    const qreal mouseWorld0 = h.view->transform().m11();
+    {
+        QWheelEvent mw(outsidePt, outsideGpt, QPoint(), QPoint(0, 120), Qt::NoButton,
+                       Qt::NoModifier, Qt::NoScrollPhase, false,
+                       Qt::MouseEventNotSynthesized, &mouse);
+        QApplication::sendEvent(h.view->viewport(), &mw);
+        CHECK(mw.isAccepted());
+    }
+    CHECK(std::abs(h.view->transform().m11() - mouseWorld0 * 1.12) < 0.01);
+
+    // 7) Pinch over an open WingShellWidget is blocked and does not zoom World Map
+    h.view->wings()->setWingOpen(2, true);
+    h.settle(6);
+    WingShellWidget* codeWing = h.view->wings()->wing(2);
+    CHECK(codeWing && codeWing->isVisible());
+    const qreal lockedWorldScale = h.view->transform().m11();
+    {
+        const QPointF wingCenter(codeWing->width() / 2.0, codeWing->height() / 2.0);
+        const QPointF wingGlobal = codeWing->mapToGlobal(wingCenter.toPoint());
+        QNativeGestureEvent wingPinch(Qt::ZoomNativeGesture, &touchpad, 2,
+                                      wingCenter, wingCenter, wingGlobal,
+                                      0.25, QPointF(), 0);
+        QApplication::sendEvent(codeWing, &wingPinch);
+        CHECK(wingPinch.isAccepted());
+    }
+    CHECK(std::abs(h.view->transform().m11() - lockedWorldScale) < 1e-6);
+
+    // 8) Input sensitivity multiplier scales pan delta (2.0x -> 2x scroll step)
+    h.view->setActiveIsland("");
+    h.settle(4);
+    h.view->setInputSensitivity(2.0);
+    const int hySens0 = h.view->verticalScrollBar()->value();
+    {
+        QWheelEvent evSens(outsidePt, outsideGpt, QPoint(0, 10), QPoint(0, 10), Qt::NoButton,
+                           Qt::NoModifier, Qt::ScrollUpdate, false,
+                           Qt::MouseEventSynthesizedBySystem, &touchpad);
+        QApplication::sendEvent(h.view->viewport(), &evSens);
+    }
+    CHECK(h.view->verticalScrollBar()->value() == hySens0 - 20);
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -585,6 +772,7 @@ int main(int argc, char** argv) {
     testManualZoomThenToggleWingsAndCompactViewport();
     testConsoleVarsDockAutoSizing();
     testTitlebarDragWithoutActivateAndZoomThreshold();
+    testTouchpadPanPinchAndMouseWheel();
     std::printf("All layout_tests passed!\n");
     return 0;
 }

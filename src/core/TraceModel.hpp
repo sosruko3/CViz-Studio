@@ -76,6 +76,7 @@ struct AppSettings {
     int maxSteps = 400;
     int maxNodes = 80;
     double playbackSpeed = 1.0;
+    double inputSensitivity = 1.0;
     bool showCostPills = true;
     bool showVarAddresses = false;
 

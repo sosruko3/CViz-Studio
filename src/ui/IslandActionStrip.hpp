@@ -57,6 +57,7 @@ signals:
     void stripSizeChanged();
 
 protected:
+    bool event(QEvent* ev) override;
     void mousePressEvent(QMouseEvent* event) override;
     void mouseReleaseEvent(QMouseEvent* event) override;
     void mouseDoubleClickEvent(QMouseEvent* event) override;

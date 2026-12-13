@@ -48,6 +48,7 @@ signals:
     void headerDragCancelled();
 
 protected:
+    bool event(QEvent* ev) override;
     bool eventFilter(QObject* watched, QEvent* event) override;
     void mousePressEvent(QMouseEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;
