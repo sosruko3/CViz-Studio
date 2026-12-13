@@ -25,7 +25,7 @@ FindReplaceBar::FindReplaceBar(QsciScintilla* editor, QWidget* parent)
     toggleReplaceBtn_->setObjectName("IconToolButton");
     toggleReplaceBtn_->setCheckable(true);
     toggleReplaceBtn_->setFixedSize(22, 24);
-    toggleReplaceBtn_->setToolTip("Toggle Replace (Ctrl+H)");
+    toggleReplaceBtn_->setToolTip("Toggle Replace (Ctrl+Shift+H)");
 
     findEdit_ = new QLineEdit(this);
     findEdit_->setPlaceholderText("Find…");

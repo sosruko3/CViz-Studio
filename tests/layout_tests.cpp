@@ -6,6 +6,8 @@
 #include "ui/ConsoleVarsDock.hpp"
 #include "ui/DsIslandItem.hpp"
 #include "ui/RegistersDock.hpp"
+#include "ui/SettingsDialog.hpp"
+#include "ui/ShortcutManager.hpp"
 #include "ui/StructXRayDock.hpp"
 #include "ui/WingOverlayManager.hpp"
 #include "ui/WorldCanvasView.hpp"
@@ -13,7 +15,9 @@
 #include <QApplication>
 #include <QElapsedTimer>
 #include <QEventLoop>
+#include <QHeaderView>
 #include <QInputDevice>
+#include <QKeyEvent>
 #include <QMainWindow>
 #include <QMouseEvent>
 #include <QNativeGestureEvent>
@@ -727,7 +731,36 @@ void testTouchpadPanPinchAndMouseWheel() {
     }
     CHECK(std::abs(h.view->transform().m11() - mouseWorld0 * 1.12) < 0.01);
 
+    // 6b) Real Qt6 Wayland physical mouse wheel: qt6-wayland passes the seat's TouchPad device
+    //     for ALL pointer events, with pixelDelta=(0,0), NoScrollPhase, MouseEventNotSynthesized.
+    //     Must ZOOM (not pan!).
+    h.view->setActiveIsland("");
+    h.settle(4);
+    const qreal wlMouse0 = h.view->transform().m11();
+    const int wlMouseHy0 = h.view->verticalScrollBar()->value();
+    {
+        QWheelEvent wlMouse(outsidePt, outsideGpt, QPoint(0, 0), QPoint(0, -120), Qt::NoButton,
+                            Qt::NoModifier, Qt::NoScrollPhase, false,
+                            Qt::MouseEventNotSynthesized, &touchpad);
+        QApplication::sendEvent(h.view->viewport(), &wlMouse);
+        CHECK(wlMouse.isAccepted());
+    }
+    CHECK(std::abs(h.view->transform().m11() - (wlMouse0 / 1.12)) < 0.01);
+    (void)wlMouseHy0;
+
+    // 6c) High-res Wayland mouse wheel (axis_value120 = -15, TouchPad seat device, no pixelDelta)
+    const qreal wlHiRes0 = h.view->transform().m11();
+    {
+        QWheelEvent wlHiRes(outsidePt, outsideGpt, QPoint(0, 0), QPoint(0, -15), Qt::NoButton,
+                            Qt::NoModifier, Qt::NoScrollPhase, false,
+                            Qt::MouseEventNotSynthesized, &touchpad);
+        QApplication::sendEvent(h.view->viewport(), &wlHiRes);
+        CHECK(wlHiRes.isAccepted());
+    }
+    CHECK(std::abs(h.view->transform().m11() - wlHiRes0 * std::pow(1.12, -15.0 / 120.0)) < 0.005);
+
     // 7) Pinch over an open WingShellWidget is blocked and does not zoom World Map
+    h.view->setActiveIsland("island-1");
     h.view->wings()->setWingOpen(2, true);
     h.settle(6);
     WingShellWidget* codeWing = h.view->wings()->wing(2);
@@ -758,6 +791,140 @@ void testTouchpadPanPinchAndMouseWheel() {
     CHECK(h.view->verticalScrollBar()->value() == hySens0 - 20);
 }
 
+void testShortcutManagerAndSettingsTab() {
+    // 1) All catalog specs are well-formed
+    const auto& specs = ShortcutManager::allShortcuts();
+    CHECK(!specs.isEmpty());
+    for (const auto& sp : specs) {
+        CHECK(!sp.category.isEmpty() && !sp.keys.isEmpty() && !sp.scope.isEmpty() && !sp.description.isEmpty());
+    }
+
+    QMainWindow win;
+    auto* center = new QWidget(&win);
+    win.setCentralWidget(center);
+    center->setFocusPolicy(Qt::StrongFocus);
+    auto* code = new CodeEditorDock(center);
+    auto* findEdit = new QLineEdit(code); // simulates FindReplaceBar child line edit
+    auto* btn = new QPushButton("Btn", center);
+    win.show();
+    win.activateWindow();
+    center->setFocus();
+    QApplication::processEvents();
+
+    ShortcutManager mgr(&win);
+    mgr.setCodeWidget(code);
+
+    std::vector<int> wingsToggled;
+    std::vector<int> flippedDuals;
+    std::vector<int> steps;
+    std::vector<int> zooms;
+    std::vector<int> cycles;
+    int settingsCnt = 0, newFileCnt = 0, resetCnt = 0, speedCnt = 0;
+    int fitCnt = 0, collapseCnt = 0, playCnt = 0, runCnt = 0, edEscCnt = 0;
+
+    QObject::connect(&mgr, &ShortcutManager::toggleWingRequested, [&](int i) { wingsToggled.push_back(i); });
+    QObject::connect(&mgr, &ShortcutManager::flipDualWingRequested, [&](int i) { flippedDuals.push_back(i); });
+    QObject::connect(&mgr, &ShortcutManager::stepDeltaRequested, [&](int d) { steps.push_back(d); });
+    QObject::connect(&mgr, &ShortcutManager::zoomDeltaRequested, [&](int d) { zooms.push_back(d); });
+    QObject::connect(&mgr, &ShortcutManager::cycleIslandRequested, [&](int d) { cycles.push_back(d); });
+    QObject::connect(&mgr, &ShortcutManager::openSettingsRequested, [&]() { ++settingsCnt; });
+    QObject::connect(&mgr, &ShortcutManager::newFileRequested, [&]() { ++newFileCnt; });
+    QObject::connect(&mgr, &ShortcutManager::resetLayoutRequested, [&]() { ++resetCnt; });
+    QObject::connect(&mgr, &ShortcutManager::cycleSpeedRequested, [&]() { ++speedCnt; });
+    QObject::connect(&mgr, &ShortcutManager::fitActiveIslandRequested, [&]() { ++fitCnt; });
+    QObject::connect(&mgr, &ShortcutManager::collapseAllWingsRequested, [&]() { ++collapseCnt; });
+    QObject::connect(&mgr, &ShortcutManager::togglePlayRequested, [&]() { ++playCnt; });
+    QObject::connect(&mgr, &ShortcutManager::runOrCancelRequested, [&]() { ++runCnt; });
+    QObject::connect(&mgr, &ShortcutManager::editorEscapeRequested, [&]() { ++edEscCnt; });
+
+    auto sendKey = [&](QWidget* target, int k, Qt::KeyboardModifiers m = Qt::NoModifier) {
+        QKeyEvent ev(QEvent::KeyPress, k, m);
+        QApplication::sendEvent(target, &ev);
+    };
+
+    // 2) Wing order: 1->0 (Inspector), 2->2 (Console), 3->3 (ASM/XRay), 4->1 (Code)
+    sendKey(center, Qt::Key_1);
+    sendKey(center, Qt::Key_2);
+    sendKey(center, Qt::Key_3);
+    sendKey(center, Qt::Key_4);
+    CHECK((wingsToggled == std::vector<int>{0, 2, 3, 1}));
+
+    // 3) New World + Global shortcuts
+    sendKey(center, Qt::Key_G);
+    sendKey(center, Qt::Key_X);
+    CHECK((flippedDuals == std::vector<int>{0, 3}));
+
+    sendKey(center, Qt::Key_S);
+    CHECK(speedCnt == 1);
+    sendKey(center, Qt::Key_N);
+    sendKey(center, Qt::Key_N, Qt::ControlModifier);
+    CHECK(newFileCnt == 2);
+    sendKey(center, Qt::Key_Comma, Qt::ControlModifier);
+    CHECK(settingsCnt == 1);
+    sendKey(center, Qt::Key_L, Qt::ControlModifier | Qt::ShiftModifier);
+    CHECK(resetCnt == 1);
+
+    sendKey(center, Qt::Key_Equal, Qt::ControlModifier);
+    sendKey(center, Qt::Key_Minus, Qt::ControlModifier);
+    CHECK((zooms == std::vector<int>{1, -1}));
+
+    sendKey(center, Qt::Key_0, Qt::ControlModifier);
+    CHECK(fitCnt == 1);
+    sendKey(center, Qt::Key_0, Qt::ControlModifier | Qt::ShiftModifier);
+    CHECK(collapseCnt == 1);
+
+    sendKey(center, Qt::Key_F7);
+    sendKey(center, Qt::Key_F8);
+    sendKey(center, Qt::Key_F7, Qt::ShiftModifier);
+    sendKey(center, Qt::Key_F8, Qt::ShiftModifier);
+    sendKey(center, Qt::Key_Left, Qt::ShiftModifier);
+    sendKey(center, Qt::Key_Right, Qt::ShiftModifier);
+    CHECK((steps == std::vector<int>{-1, 1, -10, 10, -10, 10}));
+
+    sendKey(center, Qt::Key_Tab);
+    sendKey(center, Qt::Key_Backtab, Qt::ShiftModifier);
+    CHECK((cycles == std::vector<int>{1, -1}));
+
+    // 4) Input / button guards
+    btn->setFocus();
+    QApplication::processEvents();
+    sendKey(btn, Qt::Key_Space);
+    CHECK(playCnt == 0);
+
+    findEdit->setFocus();
+    QApplication::processEvents();
+    sendKey(findEdit, Qt::Key_Escape);
+    sendKey(findEdit, Qt::Key_Left, Qt::AltModifier);
+    CHECK(edEscCnt == 0);
+
+    code->editorWidget()->setFocus();
+    QApplication::processEvents();
+    sendKey(code->editorWidget(), Qt::Key_R, Qt::ControlModifier);
+    CHECK(runCnt == 1);
+    sendKey(code->editorWidget(), Qt::Key_Left, Qt::AltModifier);
+    CHECK(steps.size() == 6); // Alt+Left stays with editor, not stolen
+
+    // 5) SettingsDialog has a Shortcuts tab populated with all specs
+    AppSettings appSet;
+    SettingsDialog dlg(appSet, LangStandard::Auto, 30, {}, {}, {}, {});
+    auto* tabs = dlg.findChild<QTabWidget*>();
+    CHECK(tabs != nullptr && tabs->count() >= 4);
+    int scIdx = -1;
+    for (int i = 0; i < tabs->count(); ++i) {
+        if (tabs->tabText(i) == "Shortcuts") scIdx = i;
+    }
+    CHECK(scIdx >= 0);
+    auto* scTable = tabs->widget(scIdx)->findChild<QTableWidget*>();
+    CHECK(scTable != nullptr && scTable->rowCount() == specs.size());
+    CHECK(scTable->wordWrap());
+    for (int col = 0; col < scTable->columnCount(); ++col) {
+        CHECK(scTable->horizontalHeader()->sectionResizeMode(col) == QHeaderView::Interactive);
+    }
+    for (int r = 0; r < scTable->rowCount(); ++r) {
+        CHECK(scTable->item(r, 1) != nullptr && !scTable->item(r, 1)->toolTip().isEmpty());
+    }
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -773,6 +940,7 @@ int main(int argc, char** argv) {
     testConsoleVarsDockAutoSizing();
     testTitlebarDragWithoutActivateAndZoomThreshold();
     testTouchpadPanPinchAndMouseWheel();
+    testShortcutManagerAndSettingsTab();
     std::printf("All layout_tests passed!\n");
     return 0;
 }

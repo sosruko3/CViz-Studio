@@ -71,6 +71,7 @@ public:
     IslandMiniPlayer* miniPlayer() const { return wings_ ? wings_->miniPlayer() : nullptr; }
 
     void toggleExpandActiveIsland();
+    void zoomByStep(int direction);
     void repositionOverlays();
 
 public slots:

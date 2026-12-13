@@ -25,6 +25,7 @@ public:
     void updatePlayback(int currentStep, int totalSteps, bool playing, double speed);
     void setStepMarkers(const std::vector<TimelineMarker>& markers);
     void applyTheme(const Theme& theme);
+    void cycleSpeed();
 
 signals:
     void prevRequested();

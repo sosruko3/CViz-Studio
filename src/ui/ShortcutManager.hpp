@@ -1,18 +1,23 @@
 #pragma once
 
 #include <QObject>
+#include <QString>
+#include <QVector>
 #include <QWidget>
 
 namespace cviz {
 
+struct ShortcutSpec {
+    QString category;
+    QString keys;
+    QString scope;
+    QString description;
+    bool isKeySequence = true;
+};
+
 /**
- * Centralized focus-aware KeyMap event filter installed on qApp.
- * Strictly guards against firing while modal dialogs or popups are open.
- * - World mode (focus outside text/editor inputs): single keys 1..4 (wings),
- *   0/Esc (unwind/collapse/unfocus), Enter/C (focus editor), Space/Left/Right/Home/End,
- *   F (fit island), M (minimap), E (expand card), R (run), Tab (next island).
- * - Editor mode (inside QScintilla / FindReplaceBar): Esc closes Find bar or
- *   returns focus to canvas; Ctrl+1..4 and Alt+Left/Right act as fallbacks.
+ * Centralized focus-aware KeyMap event filter installed on qApp and single source of truth
+ * for SettingsDialog's Shortcuts reference tab.
  */
 class ShortcutManager final : public QObject {
     Q_OBJECT
@@ -22,8 +27,11 @@ public:
 
     void setCodeWidget(QWidget* codeWidget) { codeWidget_ = codeWidget; }
 
+    static const QVector<ShortcutSpec>& allShortcuts();
+
 signals:
-    void toggleWingRequested(int wingIndex); // 0..3 (CallStack/Regs, Code, Console&Vars, ASM/XRay)
+    void toggleWingRequested(int wingIndex); // Internal wing index: 0=Inspector, 1=Code, 2=Console, 3=ASM/XRay
+    void flipDualWingRequested(int wingIndex);
     void collapseAllWingsRequested();
     void worldEscapeRequested();
     void editorEscapeRequested();
@@ -31,11 +39,16 @@ signals:
     void togglePlayRequested();
     void stepDeltaRequested(int delta);
     void stepEdgeRequested(bool toEnd);
+    void cycleSpeedRequested();
+    void zoomDeltaRequested(int direction); // +1 zoom in, -1 zoom out
     void fitActiveIslandRequested();
     void toggleMinimapRequested();
     void expandIslandRequested();
     void runOrCancelRequested();
-    void cycleNextIslandRequested();
+    void newFileRequested();
+    void openSettingsRequested();
+    void resetLayoutRequested();
+    void cycleIslandRequested(int delta); // +1 next, -1 previous
     void toggleFullscreenRequested();
     void togglePerfHudRequested();
 

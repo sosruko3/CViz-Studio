@@ -141,7 +141,7 @@ void CodeEditorDock::setupUi() {
     editor_->setAnnotationDisplay(QsciScintilla::AnnotationStandard);
     setupAutocomplete();
 
-    // Inline Find / Replace bar (Ctrl+F / Ctrl+H)
+    // Inline Find / Replace bar (Ctrl+F / Ctrl+Shift+H)
     findBar_ = new FindReplaceBar(editor_, container);
     rootLay_->addWidget(findBar_);
 
@@ -216,7 +216,7 @@ void CodeEditorDock::setupUi() {
     connect(scRun, &QShortcut::activated, this, &CodeEditorDock::triggerSaveAndRun);
     auto* scFind = new QShortcut(QKeySequence::Find, container, nullptr, nullptr, Qt::WidgetWithChildrenShortcut);
     connect(scFind, &QShortcut::activated, this, [this]() { openFindBar(false); });
-    auto* scReplace = new QShortcut(QKeySequence("Ctrl+H"), container, nullptr, nullptr, Qt::WidgetWithChildrenShortcut);
+    auto* scReplace = new QShortcut(QKeySequence("Ctrl+Shift+H"), container, nullptr, nullptr, Qt::WidgetWithChildrenShortcut);
     connect(scReplace, &QShortcut::activated, this, [this]() { openFindBar(true); });
 }
 

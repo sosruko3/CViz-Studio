@@ -27,10 +27,10 @@ class WingDropPreview;
 
 /**
  * Coordinates the 4 runtime-movable, resizable floating satellite wings around the active island:
- *   0 (1) = Call Stack / Registers   (default: Bottom[0])
- *   1 (2) = C / C++ Source           (default: Right[0])
- *   2 (3) = Console & Variables      (default: Bottom[1])
- *   3 (4) = x86-64 ASM / Struct XRay (default: Bottom[2])
+ *   0 (shortcut 1) = Call Stack / Registers   (default: Bottom[0])
+ *   1 (shortcut 4) = C / C++ Source           (default: Right[0])
+ *   2 (shortcut 2) = Console & Variables      (default: Bottom[1])
+ *   3 (shortcut 3) = x86-64 ASM / Struct XRay (default: Bottom[2])
  * Any wing can be dragged by its header grip to Left, Right, Bottom, or Top of the Island,
  * with live drop-preview feedback, side-following collapsed notches, and 4-side Fit/Auto-Pan.
  */
@@ -62,6 +62,7 @@ public:
     void toggleWing(int index);
     void collapseAllWings();
     void openSubTab(int wingIndex, int tabIndex);
+    void toggleSubTab(int wingIndex);
 
     void applyTheme(const Theme& theme);
     void reposition(DsIslandItem* activeIsland);

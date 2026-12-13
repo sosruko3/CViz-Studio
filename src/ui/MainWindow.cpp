@@ -293,6 +293,10 @@ void MainWindow::setupShortcuts() {
         if (activeIslandId_.isEmpty()) ensureActiveIslandForAction();
         canvas_->wings()->toggleWing(idx);
     });
+    connect(shortcutMgr_, &ShortcutManager::flipDualWingRequested, this, [this](int idx) {
+        if (activeIslandId_.isEmpty()) ensureActiveIslandForAction();
+        canvas_->wings()->toggleSubTab(idx);
+    });
     connect(shortcutMgr_, &ShortcutManager::collapseAllWingsRequested, canvas_->wings(), &WingOverlayManager::collapseAllWings);
     connect(shortcutMgr_, &ShortcutManager::worldEscapeRequested, this, [this]() {
         if (canvas_->wings()->isDraggingWing()) {
@@ -337,6 +341,12 @@ void MainWindow::setupShortcuts() {
             setStepIndex(toEnd ? std::max(0, total - 1) : 0, true);
         }
     });
+    connect(shortcutMgr_, &ShortcutManager::cycleSpeedRequested, this, [this]() {
+        if (auto* mp = canvas_->miniPlayer()) mp->cycleSpeed();
+    });
+    connect(shortcutMgr_, &ShortcutManager::zoomDeltaRequested, this, [this](int dir) {
+        canvas_->zoomByStep(dir);
+    });
     connect(shortcutMgr_, &ShortcutManager::fitActiveIslandRequested, this, [this]() {
         if (!activeIslandId_.isEmpty() || ensureActiveIslandForAction()) {
             canvas_->fitActiveIsland(true);
@@ -359,7 +369,14 @@ void MainWindow::setupShortcuts() {
         if (activeIslandId_.isEmpty()) ensureActiveIslandForAction();
         onRunOrCancelClicked();
     });
-    connect(shortcutMgr_, &ShortcutManager::cycleNextIslandRequested, this, &MainWindow::cycleNextIsland);
+    connect(shortcutMgr_, &ShortcutManager::newFileRequested, this, &MainWindow::onNewFileClicked);
+    connect(shortcutMgr_, &ShortcutManager::openSettingsRequested, this, &MainWindow::onOpenSettings);
+    connect(shortcutMgr_, &ShortcutManager::resetLayoutRequested, this, [this]() {
+        if (activeIslandId_.isEmpty()) ensureActiveIslandForAction();
+        canvas_->wings()->resetLayout();
+        canvas_->fitActiveIsland(true);
+    });
+    connect(shortcutMgr_, &ShortcutManager::cycleIslandRequested, this, &MainWindow::cycleIsland);
     connect(shortcutMgr_, &ShortcutManager::toggleFullscreenRequested, this, &MainWindow::toggleFullscreen);
     connect(shortcutMgr_, &ShortcutManager::togglePerfHudRequested, this, [this]() {
         const bool next = !canvas_->isPerfHudVisible();
@@ -390,16 +407,18 @@ void MainWindow::changeEvent(QEvent* event) {
     }
 }
 
-void MainWindow::cycleNextIsland() {
+void MainWindow::cycleIsland(int delta) {
     if (islands_.isEmpty()) return;
     if (islands_.size() == 1) {
         if (activeIslandId_.isEmpty()) ensureActiveIslandForAction();
         return;
     }
     const QStringList ids = islands_.keys();
-    const int idx = ids.indexOf(activeIslandId_);
-    const QString nextId = ids[(idx + 1) % ids.size()];
-    onIslandSelected(nextId);
+    const int n = ids.size();
+    const int cur = ids.indexOf(activeIslandId_);
+    const int base = (cur >= 0) ? cur : 0;
+    const int nextIdx = (base + (delta % n) + n) % n;
+    onIslandSelected(ids[nextIdx]);
 }
 
 void MainWindow::applyTheme(const Theme& theme, const QString& qss) {

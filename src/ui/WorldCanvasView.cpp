@@ -707,6 +707,13 @@ void WorldCanvasView::autoPanForWingChange(int /*wingIndex*/, bool opened) {
     animateCameraTo(s, computeBalancedSceneCenter(cardScene, s), true);
 }
 
+void WorldCanvasView::zoomByStep(int direction) {
+    if (direction == 0 || !viewport()) return;
+    const qreal factor = (direction > 0) ? 1.15 : (1.0 / 1.15);
+    const QPointF center = viewport()->rect().center();
+    applyCursorZoom(center, factor);
+}
+
 void WorldCanvasView::toggleExpandActiveIsland() {
     DsIslandItem* isl = islands_.value(activeIslandId_, nullptr);
     if (!isl) return;
@@ -821,9 +828,12 @@ void WorldCanvasView::wheelEvent(QWheelEvent* event) {
     }
 
     const bool isZoomModifier = (event->modifiers() & Qt::ControlModifier) != 0;
-    const QInputDevice* dev = event->device();
-    const bool isTouchpad = (dev && dev->type() == QInputDevice::DeviceType::TouchPad)
-                         || event->hasPixelDelta()
+    // Note: Do NOT check event->device()->type() == TouchPad here. On Wayland (qt6-wayland),
+    // the seat's primaryPointingDevice is registered as DeviceType::TouchPad whenever
+    // zwp_pointer_gestures_v1 is present, so physical mice also carry DeviceType::TouchPad.
+    // Instead, Qt6 distinguishes real mice from trackpads via pixelDelta, source, and phase.
+    const bool isTouchpad = event->hasPixelDelta()
+                         || event->source() == Qt::MouseEventSynthesizedBySystem
                          || phase != Qt::NoScrollPhase;
 
     if (isTouchpad && !isZoomModifier) {

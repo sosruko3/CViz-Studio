@@ -57,8 +57,10 @@ bool isHorizontalSide(WingSide s) {
     return s == WingSide::Bottom || s == WingSide::Top;
 }
 
+constexpr std::array<int, kNumWings> kWingShortcutNums{1, 4, 2, 3};
+
 QString notchTextFor(int index, WingSide side) {
-    const QString n = QString::number(index + 1);
+    const QString n = QString::number(kWingShortcutNums[static_cast<size_t>(index)]);
     switch (side) {
         case WingSide::Left: return "‹ " + n;
         case WingSide::Right: return n + " ›";
@@ -74,9 +76,9 @@ QSize notchSizeFor(WingSide side) {
 
 constexpr std::array<const char*, kNumWings> kNotchTips{
     "Toggle Call Stack / Registers wing (1)",
-    "Toggle C / C++ Source wing (2)",
-    "Toggle Console & Variables wing (3)",
-    "Toggle x86-64 ASM / Struct X-Ray wing (4)",
+    "Toggle C / C++ Source wing (4)",
+    "Toggle Console & Variables wing (2)",
+    "Toggle x86-64 ASM / Struct X-Ray wing (3)",
 };
 
 void setGeometryIfChanged(QWidget* w, const QRect& r) {
@@ -110,9 +112,9 @@ WingOverlayManager::WingOverlayManager(QGraphicsView* view, QObject* parent)
     dropPreview_ = new WingDropPreview(vp);
 
     wings_[0] = new WingShellWidget(state_.wings[0].side, "1", 200, vp);
-    wings_[1] = new WingShellWidget(state_.wings[1].side, "2", 300, vp);
-    wings_[2] = new WingShellWidget(state_.wings[2].side, "3", 200, vp);
-    wings_[3] = new WingShellWidget(state_.wings[3].side, "4", 200, vp);
+    wings_[1] = new WingShellWidget(state_.wings[1].side, "4", 300, vp);
+    wings_[2] = new WingShellWidget(state_.wings[2].side, "2", 200, vp);
+    wings_[3] = new WingShellWidget(state_.wings[3].side, "3", 200, vp);
 
     for (int i = 0; i < kNumWings; ++i) {
         wings_[static_cast<size_t>(i)]->hide();
@@ -327,6 +329,12 @@ void WingOverlayManager::openSubTab(int wingIndex, int tabIndex) {
     if (!isWingOpen(wingIndex)) {
         setWingOpen(wingIndex, true, true);
     }
+}
+
+void WingOverlayManager::toggleSubTab(int wingIndex) {
+    if (wingIndex != 0 && wingIndex != 3) return;
+    const int cur = (wingIndex == 0) ? state_.callStackTab : state_.asmTab;
+    openSubTab(wingIndex, cur == 0 ? 1 : 0);
 }
 
 void WingOverlayManager::applyTheme(const Theme& theme) {

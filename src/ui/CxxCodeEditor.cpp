@@ -502,8 +502,9 @@ void CxxCodeEditor::keyPressEvent(QKeyEvent* event) {
         }
     }
 
-    // Manual autocomplete trigger: Ctrl+Space
-    if ((mods & Qt::ControlModifier) && !(mods & Qt::AltModifier) && key == Qt::Key_Space) {
+    // Manual autocomplete trigger: Ctrl+Shift+Space
+    if ((mods & Qt::ControlModifier) && (mods & Qt::ShiftModifier) &&
+        !(mods & Qt::AltModifier) && key == Qt::Key_Space) {
         autoCompleteFromAll();
         event->accept();
         return;

@@ -90,7 +90,7 @@ private:
     void setupShortcuts();
     void applyTheme(const Theme& theme, const QString& qss);
     void toggleFullscreen();
-    void cycleNextIsland();
+    void cycleIsland(int delta);
 
     // World Map session & persistence (implemented in MainWindowWorld.cpp)
     QString defaultWorldPath() const;

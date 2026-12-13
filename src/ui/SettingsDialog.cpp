@@ -1,10 +1,13 @@
 #include "ui/SettingsDialog.hpp"
+#include "ui/ShortcutManager.hpp"
 
+#include <QAbstractItemView>
 #include <QDialogButtonBox>
 #include <QFormLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QKeySequence>
 #include <QLabel>
 #include <QPushButton>
 #include <QTabWidget>
@@ -25,7 +28,7 @@ SettingsDialog::SettingsDialog(
 )
     : QDialog(parent), settings_(current), langStd_(currentLangStd) {
     setWindowTitle("Visualization & Island Settings");
-    resize(580, 640);
+    resize(740, 640);
 
     auto* root = new QVBoxLayout(this);
     auto* tabs = new QTabWidget(this);
@@ -242,6 +245,93 @@ SettingsDialog::SettingsDialog(
     linkBtns->addStretch(1);
     lLay->addLayout(linkBtns);
     tabs->addTab(tabLinks, "Index Links");
+
+    // Tab 4: Shortcuts Reference (read-only from ShortcutManager::allShortcuts)
+    auto* tabShortcuts = new QWidget(tabs);
+    auto* scLay = new QVBoxLayout(tabShortcuts);
+    auto* scFilter = new QLineEdit(tabShortcuts);
+    scFilter->setPlaceholderText("Filter shortcuts by action, key, or scope…");
+    scFilter->setClearButtonEnabled(true);
+    scLay->addWidget(scFilter);
+
+    auto* scTable = new QTableWidget(0, 4, tabShortcuts);
+    scTable->setHorizontalHeaderLabels({"Category", "Action", "Shortcut", "Scope"});
+    scTable->verticalHeader()->setVisible(false);
+    scTable->verticalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
+    scTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    scTable->setSelectionBehavior(QAbstractItemView::SelectRows);
+    scTable->setAlternatingRowColors(true);
+    scTable->setWordWrap(true);
+    scTable->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
+    scTable->horizontalHeader()->setStretchLastSection(false);
+
+    const auto& specs = ShortcutManager::allShortcuts();
+    scTable->setRowCount(specs.size());
+
+    QFont kf("JetBrains Mono", 10, QFont::Bold);
+    kf.setStyleHint(QFont::Monospace);
+    const QFontMetrics baseFm(scTable->font());
+    const QFontMetrics keyFm(kf);
+    int maxColW[4] = {
+        baseFm.horizontalAdvance("Category") + 22,
+        baseFm.horizontalAdvance("Action") + 22,
+        keyFm.horizontalAdvance("Shortcut") + 22,
+        baseFm.horizontalAdvance("Scope") + 22,
+    };
+
+    for (int i = 0; i < specs.size(); ++i) {
+        const auto& sp = specs[i];
+        const QString dispKey = sp.isKeySequence
+            ? QKeySequence(sp.keys).toString(QKeySequence::NativeText)
+            : sp.keys;
+        const QString tip = QString("%1\nShortcut: %2 (%3 • %4)")
+                                .arg(sp.description, dispKey, sp.category, sp.scope);
+
+        maxColW[0] = std::max(maxColW[0], baseFm.horizontalAdvance(sp.category) + 22);
+        maxColW[1] = std::max(maxColW[1], baseFm.horizontalAdvance(sp.description) + 22);
+        maxColW[2] = std::max(maxColW[2], keyFm.horizontalAdvance(dispKey) + 22);
+        maxColW[3] = std::max(maxColW[3], baseFm.horizontalAdvance(sp.scope) + 22);
+
+        auto* cItem = new QTableWidgetItem(sp.category);
+        auto* aItem = new QTableWidgetItem(sp.description);
+        auto* kItem = new QTableWidgetItem(dispKey);
+        kItem->setFont(kf);
+        auto* sItem = new QTableWidgetItem(sp.scope);
+
+        for (auto* it : {cItem, aItem, kItem, sItem}) {
+            it->setToolTip(tip);
+        }
+
+        scTable->setItem(i, 0, cItem);
+        scTable->setItem(i, 1, aItem);
+        scTable->setItem(i, 2, kItem);
+        scTable->setItem(i, 3, sItem);
+    }
+    const int availW = 680;
+    const int fixedColsW = maxColW[0] + maxColW[2] + maxColW[3];
+    scTable->setColumnWidth(0, maxColW[0]);
+    scTable->setColumnWidth(1, std::clamp(maxColW[1], 240, std::max(240, availW - fixedColsW)));
+    scTable->setColumnWidth(2, maxColW[2]);
+    scTable->setColumnWidth(3, maxColW[3]);
+    scTable->resizeRowsToContents();
+    scLay->addWidget(scTable, 1);
+    tabs->addTab(tabShortcuts, "Shortcuts");
+
+    connect(scFilter, &QLineEdit::textChanged, this, [scTable](const QString& q) {
+        const QString needle = q.trimmed().toLower();
+        for (int r = 0; r < scTable->rowCount(); ++r) {
+            bool match = needle.isEmpty();
+            if (!match) {
+                for (int c = 0; c < 4; ++c) {
+                    if (auto* it = scTable->item(r, c); it && it->text().toLower().contains(needle)) {
+                        match = true;
+                        break;
+                    }
+                }
+            }
+            scTable->setRowHidden(r, !match);
+        }
+    });
 
     connect(btnAddLink, &QPushButton::clicked, this, [this]() {
         addIndexLinkRow({"", "", "", "#38bdf8"});

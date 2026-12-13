@@ -119,22 +119,24 @@ IslandMiniPlayer::IslandMiniPlayer(QWidget* parent)
     connect(btnNext_, &QPushButton::clicked, this, &IslandMiniPlayer::nextRequested);
     connect(stepSlider_, &QSlider::valueChanged, this, &IslandMiniPlayer::stepScrubbed);
 
-    connect(btnSpeed_, &QPushButton::clicked, this, [this]() {
-        static constexpr std::array<double, 4> kSpeeds{0.5, 1.0, 2.0, 4.0};
-        double next = kSpeeds[0];
-        for (size_t i = 0; i < kSpeeds.size(); ++i) {
-            if (speed_ < kSpeeds[i] - 0.05) {
-                next = kSpeeds[i];
-                break;
-            }
-            if (i + 1 == kSpeeds.size()) {
-                next = kSpeeds[0];
-            }
+    connect(btnSpeed_, &QPushButton::clicked, this, &IslandMiniPlayer::cycleSpeed);
+}
+
+void IslandMiniPlayer::cycleSpeed() {
+    static constexpr std::array<double, 4> kSpeeds{0.5, 1.0, 2.0, 4.0};
+    double next = kSpeeds[0];
+    for (size_t i = 0; i < kSpeeds.size(); ++i) {
+        if (speed_ < kSpeeds[i] - 0.05) {
+            next = kSpeeds[i];
+            break;
         }
-        speed_ = next;
-        btnSpeed_->setText(formatSpeedText(speed_));
-        emit speedChanged(speed_);
-    });
+        if (i + 1 == kSpeeds.size()) {
+            next = kSpeeds[0];
+        }
+    }
+    speed_ = next;
+    btnSpeed_->setText(formatSpeedText(speed_));
+    emit speedChanged(speed_);
 }
 
 QString IslandMiniPlayer::formatSpeedText(double spd) {
