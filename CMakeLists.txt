@@ -124,6 +124,8 @@ add_library(cviz_core STATIC
   src/core/TraceHistoryAnalyzer.cpp
   src/core/TimelineChapterAnalyzer.hpp
   src/core/TimelineChapterAnalyzer.cpp
+  src/core/IslandPlacementEngine.hpp
+  src/core/IslandPlacementEngine.cpp
 )
 target_include_directories(cviz_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_compile_features(cviz_core PUBLIC cxx_std_20)
@@ -177,6 +179,7 @@ add_library(cviz_ui STATIC
   src/ui/WorldCanvasView.cpp
   src/ui/DsIslandItem.hpp
   src/ui/DsIslandItem.cpp
+  src/ui/GhostIslandItem.hpp
   src/ui/IslandEdgeRenderer.hpp
   src/ui/IslandEdgeRenderer.cpp
   src/ui/NodeCardItem.hpp

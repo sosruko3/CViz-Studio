@@ -2,6 +2,7 @@
 #include "core/ColorRules.hpp"
 #include "core/CostAnalyzer.hpp"
 #include "core/DirectivesParser.hpp"
+#include "core/IslandPlacementEngine.hpp"
 #include "core/LayoutEngine.hpp"
 #include "core/StructXRay.hpp"
 #include "core/TimelineChapterAnalyzer.hpp"
@@ -601,6 +602,63 @@ void testTimelineChapterAnalyzer() {
     assert(single.chapters.size() == 1 && single.chapters[0].funcName == "main");
 }
 
+void testIslandPlacementEngine() {
+    auto noOverlap = [](const WorldRect& c, const std::vector<WorldRect>& existing, double gx, double gy) {
+        for (const auto& r : existing) {
+            const bool ov = c.left() < r.right() + gx - 0.5 &&
+                            c.right() + gx - 0.5 > r.left() &&
+                            c.top() < r.bottom() + gy - 0.5 &&
+                            c.bottom() + gy - 0.5 > r.top();
+            if (ov) return false;
+        }
+        return true;
+    };
+
+    // 1. Empty world centers on viewport or returns origin
+    PlacementRequest emptyReq;
+    const WorldPoint p0 = IslandPlacementEngine::suggestPosition(emptyReq);
+    assert(p0.x == 0.0 && p0.y == 0.0);
+
+    // 2. Second island on widescreen goes right of anchor with clean gap
+    PlacementRequest r1;
+    r1.existingRects = {{0, 0, 580, 400}};
+    r1.anchorRect = {0, 0, 580, 400};
+    r1.hasAnchor = true;
+    r1.viewportRect = {-200, -200, 1600, 1000};
+    r1.hasViewport = true;
+    const WorldPoint p1 = IslandPlacementEngine::suggestPosition(r1);
+    assert(p1.x >= 580.0 + 90.0 - 0.5);
+    assert(noOverlap({p1.x, p1.y, 580, 400}, r1.existingRects, 90.0, 115.0));
+
+    // 3. Multi-island 2D cluster stays compact rather than growing into an endless line
+    std::vector<WorldRect> cluster = {{0, 0, 580, 400}};
+    for (int i = 0; i < 5; ++i) {
+        PlacementRequest req;
+        req.existingRects = cluster;
+        req.anchorRect = cluster.front();
+        req.hasAnchor = true;
+        req.viewportRect = {-1000, -800, 2800, 1900};
+        req.hasViewport = true;
+        const WorldPoint pt = IslandPlacementEngine::suggestPosition(req);
+        const WorldRect placed{pt.x, pt.y, 580, 400};
+        assert(noOverlap(placed, cluster, 90.0, 115.0));
+        cluster.push_back(placed);
+    }
+    double maxRight = 0.0;
+    for (const auto& r : cluster) maxRight = std::max(maxRight, r.right());
+    assert(maxRight < 2100.0); // Clustered in 2D, not 6x wide horizontal row
+
+    // 4. Respects viewport visibility when right side is off-screen
+    PlacementRequest visReq;
+    visReq.existingRects = {{0, 0, 580, 400}};
+    visReq.anchorRect = {0, 0, 580, 400};
+    visReq.hasAnchor = true;
+    visReq.viewportRect = {-800, -100, 1450, 700}; // right pocket (670..1250) is mostly off-screen
+    visReq.hasViewport = true;
+    const WorldPoint pVis = IslandPlacementEngine::suggestPosition(visReq);
+    assert(pVis.x < 0.0); // Chooses open left pocket visible in viewport
+}
+
 } // namespace
 
 int main() {
@@ -613,6 +671,7 @@ int main() {
     testMilestone3CoreAnalyzers();
     testTier1TraceHistoryAnalyzer();
     testTimelineChapterAnalyzer();
+    testIslandPlacementEngine();
     std::cout << "All core_tests passed!\n";
     return 0;
 }

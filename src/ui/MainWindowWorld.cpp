@@ -57,14 +57,22 @@ MainWindow::IslandSession* MainWindow::ensureActiveIslandForAction() {
     return activeIsland();
 }
 
-void MainWindow::onPinToWorldClicked() {
-    const QString curTarget = codeHeader_->currentTargetPath();
-    if (curTarget.isEmpty()) return;
+void MainWindow::enterCreationMode() {
+    auto* strip = canvas_->actionStrip();
+    if (!strip) return;
+    if (strip->isCreationMode()) {
+        if (auto* ne = strip->creationNameEdit()) {
+            ne->setFocus(Qt::ShortcutFocusReason);
+            ne->selectAll();
+        }
+        return;
+    }
 
-    worldModeActive_ = true;
+    autoSaveCurrentIfDirty();
+    pausePlayback();
 
-    QString targetToPin = curTarget;
     const QStringList allTargets = workspaceMgr_->listTargets();
+    QList<QPair<QString, QString>> unpinned;
     for (const QString& t : allTargets) {
         bool already = false;
         for (const auto& s : islands_) {
@@ -74,25 +82,100 @@ void MainWindow::onPinToWorldClicked() {
             }
         }
         if (!already) {
-            targetToPin = t;
+            unpinned.append({workspaceMgr_->displayName(t), t});
+        }
+    }
+
+    QString defaultName = QStringLiteral("sketch");
+    for (int n = 1; n <= 99; ++n) {
+        const QString cand = (n == 1) ? QStringLiteral("sketch") : QString("sketch_%1").arg(n);
+        bool exists = false;
+        for (const QString& t : allTargets) {
+            const QString base = QFileInfo(t).completeBaseName();
+            const QString dirName = QFileInfo(t).fileName();
+            if (base == cand || dirName == cand) {
+                exists = true;
+                break;
+            }
+        }
+        if (!exists) {
+            defaultName = cand;
             break;
         }
     }
 
+    canvas_->wings()->setCreationPreviewMuted(true);
+    strip->enterCreationMode(workspaceMgr_->starterTemplates(), unpinned, defaultName);
+    const CreationDraft draft = strip->currentCreationDraft();
+    canvas_->beginIslandCreationPreview(draft.displayTitle, draft.badgeSubtitle, true);
+}
+
+void MainWindow::cancelCreationMode() {
+    auto* strip = canvas_->actionStrip();
+    if (!strip || !strip->isCreationMode()) return;
+
+    strip->exitCreationMode();
+    canvas_->endIslandCreationPreview(true, true);
+    canvas_->wings()->setCreationPreviewMuted(false);
+    canvas_->setFocus(Qt::OtherFocusReason);
+}
+
+void MainWindow::confirmCreationMode(const CreationDraft& draft) {
+    auto* strip = canvas_->actionStrip();
+    QString targetToOpen;
+
+    if (draft.isExistingFile) {
+        targetToOpen = draft.existingTargetPath;
+        if (targetToOpen.isEmpty()) return;
+    } else {
+        QString rawName = draft.fileName.trimmed();
+        if (rawName.isEmpty()) {
+            QMessageBox::warning(this, "Invalid Name", "Please enter a file or project name.");
+            if (strip && strip->creationNameEdit()) strip->creationNameEdit()->setFocus();
+            return;
+        }
+        if (draft.extension != "proj" &&
+            !rawName.endsWith(".c") && !rawName.endsWith(".cpp") &&
+            !rawName.endsWith(".cc") && !rawName.endsWith(".cxx")) {
+            rawName += draft.extension;
+        }
+        QString err;
+        if (!workspaceMgr_->createTargetFromTemplate(rawName, draft.templateId, &targetToOpen, &err)) {
+            QMessageBox::warning(this, "Could Not Create", err);
+            if (strip && strip->creationNameEdit()) {
+                strip->creationNameEdit()->setFocus();
+                strip->creationNameEdit()->selectAll();
+            }
+            return;
+        }
+    }
+
+    const QPointF dropPos = canvas_->creationGhostPos();
+    if (strip && strip->isCreationMode()) {
+        strip->exitCreationMode();
+    }
+    canvas_->endIslandCreationPreview(false, false);
+    canvas_->wings()->setCreationPreviewMuted(false);
+
+    worldModeActive_ = !islands_.isEmpty();
     const QString newId = QString("island-%1").arg(nextIslandSeq_++);
-    const QPointF pos = canvas_->suggestNextIslandPos();
 
     IslandSession ses;
     ses.id = newId;
-    ses.title = workspaceMgr_->displayName(targetToPin);
-    ses.targetPath = targetToPin;
+    ses.title = workspaceMgr_->displayName(targetToOpen);
+    ses.targetPath = targetToOpen;
     ses.pendingAutoSelect = true;
     islands_.insert(newId, ses);
 
-    auto* item = canvas_->addOrGetIsland(newId, ses.title, targetToPin);
-    item->setPos(pos);
+    auto* item = canvas_->addOrGetIsland(newId, ses.title, targetToOpen);
+    item->setPos(dropPos);
     item->setFrameSize(QSizeF(580.0, 400.0));
     item->setContentZoom(1.0, true);
+
+    if (!draft.isExistingFile &&
+        (draft.templateId == "blank_c" || draft.templateId == "blank_cpp")) {
+        canvas_->wings()->setWingOpen(1, true, false);
+    }
 
     onIslandSelected(newId);
     canvas_->fitActiveIsland(true);
@@ -101,6 +184,11 @@ void MainWindow::onPinToWorldClicked() {
 
 void MainWindow::onIslandSelected(const QString& islandId) {
     if (!islands_.contains(islandId)) return;
+    if (auto* strip = canvas_->actionStrip(); strip && strip->isCreationMode()) {
+        strip->exitCreationMode();
+        canvas_->endIslandCreationPreview(false, false);
+        canvas_->wings()->setCreationPreviewMuted(false);
+    }
     if (islandId == activeIslandId_) return;
 
     const bool sameAsLastFocused = activeIslandId_.isEmpty() && (islandId == lastActiveIslandId_);

@@ -44,9 +44,10 @@ protected:
 private slots:
     void onTargetsListChanged(const QStringList& targets);
     void onTargetSelected(const QString& targetPath);
-    void onNewFileClicked();
+    void enterCreationMode();
+    void cancelCreationMode();
+    void confirmCreationMode(const cviz::CreationDraft& draft);
     void onRunOrCancelClicked();
-    void onPinToWorldClicked();
     void onSaveWorldAs();
     void onOpenWorld();
     void onClearWorld();

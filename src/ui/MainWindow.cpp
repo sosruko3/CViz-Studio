@@ -1,7 +1,6 @@
 #include "ui/MainWindow.hpp"
 #include "core/DirectivesParser.hpp"
 #include "ui/AppSettingsStore.hpp"
-#include "ui/NewFileDialog.hpp"
 #include "ui/SettingsDialog.hpp"
 
 #include <QApplication>
@@ -222,12 +221,19 @@ void MainWindow::setupUi() {
 
 void MainWindow::setupHeaderConnections() {
     connect(codeHeader_, &CodeHeaderBar::targetSelected, this, &MainWindow::onTargetSelected);
-    connect(codeHeader_, &CodeHeaderBar::newFileRequested, this, &MainWindow::onNewFileClicked);
     connect(codeHeader_, &CodeHeaderBar::runOrCancelRequested, this, &MainWindow::onRunOrCancelClicked);
 
     auto* strip = canvas_->actionStrip();
     connect(strip, &IslandActionStrip::runOrCancelRequested, this, &MainWindow::onRunOrCancelClicked);
-    connect(strip, &IslandActionStrip::pinIslandRequested, this, &MainWindow::onPinToWorldClicked);
+    connect(strip, &IslandActionStrip::pinIslandRequested, this, &MainWindow::enterCreationMode);
+    connect(strip, &IslandActionStrip::creationDraftChanged, canvas_, &WorldCanvasView::updateIslandCreationPreview);
+    connect(strip, &IslandActionStrip::creationConfirmed, this, &MainWindow::confirmCreationMode);
+    connect(strip, &IslandActionStrip::creationCancelled, this, &MainWindow::cancelCreationMode);
+    connect(canvas_, &WorldCanvasView::creationGhostDoubleClicked, this, [this]() {
+        if (auto* st = canvas_->actionStrip(); st && st->isCreationMode()) {
+            confirmCreationMode(st->currentCreationDraft());
+        }
+    });
     connect(strip, &IslandActionStrip::minimapToggled, this, [this](bool enabled) {
         worldVisualSettings_.showMinimap = enabled;
         AppSettingsStore::saveWorldVisualSettings(worldVisualSettings_);
@@ -299,6 +305,10 @@ void MainWindow::setupShortcuts() {
     });
     connect(shortcutMgr_, &ShortcutManager::collapseAllWingsRequested, canvas_->wings(), &WingOverlayManager::collapseAllWings);
     connect(shortcutMgr_, &ShortcutManager::worldEscapeRequested, this, [this]() {
+        if (canvas_->actionStrip() && canvas_->actionStrip()->isCreationMode()) {
+            cancelCreationMode();
+            return;
+        }
         if (canvas_->wings()->isDraggingWing()) {
             canvas_->wings()->cancelActiveDrag();
             return;
@@ -387,7 +397,7 @@ void MainWindow::setupShortcuts() {
         if (activeIslandId_.isEmpty()) ensureActiveIslandForAction();
         onRunOrCancelClicked();
     });
-    connect(shortcutMgr_, &ShortcutManager::newFileRequested, this, &MainWindow::onNewFileClicked);
+    connect(shortcutMgr_, &ShortcutManager::newFileRequested, this, &MainWindow::enterCreationMode);
     connect(shortcutMgr_, &ShortcutManager::openSettingsRequested, this, &MainWindow::onOpenSettings);
     connect(shortcutMgr_, &ShortcutManager::resetLayoutRequested, this, [this]() {
         if (activeIslandId_.isEmpty()) ensureActiveIslandForAction();
@@ -625,25 +635,6 @@ void MainWindow::onExternalFileModified(const QString& absPath, const QString& n
         isl->pendingAutoSelect = false;
         triggerForegroundTrace(*isl);
     }
-}
-
-void MainWindow::onNewFileClicked() {
-    NewFileDialog dlg(workspaceMgr_->starterTemplates(), this);
-    if (dlg.exec() != QDialog::Accepted) return;
-
-    const QString name = dlg.fileName();
-    if (name.isEmpty()) {
-        QMessageBox::warning(this, "Invalid Name", "Please enter a file or project name.");
-        return;
-    }
-    QString created;
-    QString err;
-    if (!workspaceMgr_->createTargetFromTemplate(name, dlg.templateId(), &created, &err)) {
-        QMessageBox::warning(this, "Could Not Create", err);
-        return;
-    }
-    autoSaveCurrentIfDirty();
-    switchActiveIslandTarget(created);
 }
 
 void MainWindow::onTraceStarted(const QString& filePath) {

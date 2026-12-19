@@ -15,9 +15,9 @@ struct StarterTemplate {
 };
 
 QVector<StarterTemplate> loadStarterTemplates(const QString& templatesDir);
-QList<QPair<QString, QString>> loadMultiFileStarter(const QString& templatesDir);
+QList<QPair<QString, QString>> loadMultiFileStarter(const QString& templatesDir, const QString& templateId = QStringLiteral("multi_proj"));
 
 QVector<StarterTemplate> defaultStarterTemplates();
-QList<QPair<QString, QString>> multiFileStarterFiles();
+QList<QPair<QString, QString>> multiFileStarterFiles(const QString& templateId = QStringLiteral("multi_proj"));
 
 } // namespace cviz

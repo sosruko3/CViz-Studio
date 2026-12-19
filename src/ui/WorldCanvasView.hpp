@@ -5,6 +5,7 @@
 #include "core/TraceModel.hpp"
 #include "ui/CanvasSelectionHud.hpp"
 #include "ui/DsIslandItem.hpp"
+#include "ui/GhostIslandItem.hpp"
 #include "ui/PerfOverlayWidget.hpp"
 #include "ui/SmoothAnimator.hpp"
 #include "ui/WingOverlayManager.hpp"
@@ -41,6 +42,13 @@ public:
     QString activeIslandId() const { return activeIslandId_; }
     void setLastFocusedIslandId(const QString& id);
     QPointF suggestNextIslandPos() const;
+
+    void beginIslandCreationPreview(const QString& title, const QString& subtitle, bool smooth = true);
+    void updateIslandCreationPreview(const QString& title, const QString& subtitle);
+    void endIslandCreationPreview(bool restoreCamera, bool smooth = true);
+    bool isIslandCreationPreviewActive() const { return ghostIsland_ != nullptr; }
+    QPointF creationGhostPos() const;
+    GhostIslandItem* ghostIsland() const { return ghostIsland_; }
 
     void setMinimapEnabled(bool enabled);
     bool isMinimapEnabled() const { return minimapEnabled_; }
@@ -91,6 +99,7 @@ signals:
     void edgeClicked(const QString& islandId, const QString& from, const QString& label, const QString& to);
     void edgeDoubleClicked(const QString& islandId, const QString& from, const QString& label, const QString& to);
     void selectionCleared(const QString& islandId);
+    void creationGhostDoubleClicked();
 
 protected:
     bool viewportEvent(QEvent* event) override;
@@ -160,6 +169,12 @@ private:
     QWidget* emptyOverlay_ = nullptr;
     QLabel* emptyTitle_ = nullptr;
     QLabel* emptySub_ = nullptr;
+
+    GhostIslandItem* ghostIsland_ = nullptr;
+    bool hasPreCreateCam_ = false;
+    qreal preCreateScale_ = 1.0;
+    QPointF preCreateCenter_;
+    bool preCreateAutoFit_ = true;
 };
 
 } // namespace cviz

@@ -4,12 +4,38 @@
 
 #include <QActionGroup>
 #include <QHBoxLayout>
+#include <QKeyEvent>
 #include <QMenu>
 #include <QMouseEvent>
 #include <QStyle>
+#include <QVariantMap>
 #include <QWheelEvent>
 
 namespace cviz {
+
+namespace {
+
+bool hasCppSuffix(const QString& name) {
+    return name.endsWith(".cpp", Qt::CaseInsensitive) ||
+           name.endsWith(".cc", Qt::CaseInsensitive) ||
+           name.endsWith(".cxx", Qt::CaseInsensitive);
+}
+
+bool hasCSuffix(const QString& name) {
+    return name.endsWith(".c", Qt::CaseInsensitive);
+}
+
+QString stripSourceExt(const QString& name) {
+    for (const char* raw : {".cpp", ".cxx", ".cc", ".c"}) {
+        const QLatin1StringView ext(raw);
+        if (name.endsWith(ext, Qt::CaseInsensitive)) {
+            return name.left(name.size() - ext.size());
+        }
+    }
+    return name;
+}
+
+} // namespace
 
 IslandActionStrip::IslandActionStrip(QWidget* parent)
     : QFrame(parent) {
@@ -19,6 +45,15 @@ IslandActionStrip::IslandActionStrip(QWidget* parent)
     lay_->setContentsMargins(6, 3, 6, 3);
     lay_->setSpacing(3);
     auto* lay = lay_;
+
+    // Leftmost action: [+] Create / Pin new island on World Map
+    btnPin_ = new QPushButton(this);
+    btnPin_->setObjectName("IconToolButton");
+    btnPin_->setFixedSize(28, 26);
+    btnPin_->setIconSize(QSize(15, 15));
+    btnPin_->setCursor(Qt::PointingHandCursor);
+    btnPin_->setToolTip("New or Pin Data Structure Island onto World Map (N / Ctrl+N)");
+    lay->addWidget(btnPin_);
 
     btnRunCancel_ = new QPushButton(this);
     btnRunCancel_->setObjectName("RunIconButton");
@@ -34,14 +69,6 @@ IslandActionStrip::IslandActionStrip(QWidget* parent)
     runSep_->setFrameShape(QFrame::VLine);
     runSep_->hide();
     lay->addWidget(runSep_);
-
-    btnPin_ = new QPushButton(this);
-    btnPin_->setObjectName("IconToolButton");
-    btnPin_->setFixedSize(28, 26);
-    btnPin_->setIconSize(QSize(15, 15));
-    btnPin_->setCursor(Qt::PointingHandCursor);
-    btnPin_->setToolTip("Pin a new Data Structure Island onto World Map");
-    lay->addWidget(btnPin_);
 
     btnMinimap_ = new QPushButton(this);
     btnMinimap_->setObjectName("IconToolButton");
@@ -163,16 +190,74 @@ IslandActionStrip::IslandActionStrip(QWidget* parent)
     connect(btnFullscreen_, &QPushButton::clicked, this, &IslandActionStrip::fullscreenToggled);
     connect(btnSettings_, &QPushButton::clicked, this, &IslandActionStrip::settingsRequested);
 
+    // Inline Spatial Creation Bar (replaces normal buttons in-place while open)
+    creationContainer_ = new QWidget(this);
+    auto* cLay = new QHBoxLayout(creationContainer_);
+    cLay->setContentsMargins(0, 0, 0, 0);
+    cLay->setSpacing(4);
+
+    nameEdit_ = new QLineEdit(creationContainer_);
+    nameEdit_->setPlaceholderText("filename.c or .cpp");
+    nameEdit_->setFixedWidth(150);
+    nameEdit_->setFixedHeight(26);
+    nameEdit_->setToolTip("File or project name (.c → C, .cpp → C++ • Enter to create • Esc to cancel)");
+
+    sourceCombo_ = new QComboBox(creationContainer_);
+    sourceCombo_->setMinimumContentsLength(18);
+    sourceCombo_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    sourceCombo_->setFixedWidth(220);
+    sourceCombo_->setFixedHeight(26);
+    sourceCombo_->setToolTip("Template or unpinned existing file");
+
+    btnCreateConfirm_ = new QPushButton("Create", creationContainer_);
+    btnCreateConfirm_->setObjectName("PrimaryButton");
+    btnCreateConfirm_->setFixedHeight(26);
+    btnCreateConfirm_->setCursor(Qt::PointingHandCursor);
+    btnCreateConfirm_->setToolTip("Create & place island at preview location (Enter)");
+
+    btnCreateCancel_ = new QPushButton("✕", creationContainer_);
+    btnCreateCancel_->setObjectName("IconToolButton");
+    btnCreateCancel_->setFixedSize(26, 26);
+    btnCreateCancel_->setCursor(Qt::PointingHandCursor);
+    btnCreateCancel_->setToolTip("Cancel creation (Esc)");
+
+    cLay->addWidget(nameEdit_);
+    cLay->addWidget(sourceCombo_);
+    cLay->addWidget(btnCreateConfirm_);
+    cLay->addWidget(btnCreateCancel_);
+    creationContainer_->hide();
+    lay->addWidget(creationContainer_);
+
+    for (QWidget* w : std::initializer_list<QWidget*>{nameEdit_, sourceCombo_}) {
+        w->installEventFilter(this);
+    }
+
+    connect(nameEdit_, &QLineEdit::textChanged, this, [this](const QString& txt) {
+        if (!sourceCombo_->currentData().toMap().value("isExisting").toBool()) {
+            typedNameCache_ = txt;
+        }
+        emitCurrentDraft();
+    });
+    connect(nameEdit_, &QLineEdit::returnPressed, this, &IslandActionStrip::triggerConfirm);
+    connect(sourceCombo_, &QComboBox::currentIndexChanged, this, [this](int) {
+        syncCreationInputState();
+        emitCurrentDraft();
+    });
+    connect(btnCreateConfirm_, &QPushButton::clicked, this, &IslandActionStrip::triggerConfirm);
+    connect(btnCreateCancel_, &QPushButton::clicked, this, &IslandActionStrip::creationCancelled);
+
     adjustSize();
 }
 
 void IslandActionStrip::setShowRunButton(bool show) {
     if (showRun_ == show) return;
     showRun_ = show;
-    btnRunCancel_->setVisible(show);
-    runSep_->setVisible(show);
-    adjustSize();
-    emit stripSizeChanged();
+    if (!creationMode_) {
+        btnRunCancel_->setVisible(show);
+        runSep_->setVisible(show);
+        adjustSize();
+        emit stripSizeChanged();
+    }
 }
 
 void IslandActionStrip::setEmbeddedMode(bool embedded) {
@@ -303,12 +388,210 @@ void IslandActionStrip::updateIcons() {
         running_ ? makeUiIcon(UiIcon::Stop, themeColor(theme_, "text0", fgActive), 15)
                  : makeUiIcon(UiIcon::Play, fgActive, 15)
     );
-    btnPin_->setIcon(makeUiIcon(UiIcon::Pin, btnPin_->isChecked() ? fgActive : fg, 15));
+    btnPin_->setIcon(makeUiIcon(UiIcon::Plus, btnPin_->isChecked() ? fgActive : fg, 15));
     btnMinimap_->setIcon(makeUiIcon(UiIcon::Minimap, btnMinimap_->isChecked() ? fgActive : fg, 15));
     btnWorldMenu_->setIcon(makeUiIcon(UiIcon::World, fg, 15));
     btnViewMenu_->setIcon(makeUiIcon(UiIcon::ViewEye, fg, 15));
     btnFullscreen_->setIcon(makeUiIcon(UiIcon::Fullscreen, btnFullscreen_->isChecked() ? fgActive : fg, 15));
     btnSettings_->setIcon(makeUiIcon(UiIcon::Settings, fg, 15));
+}
+
+void IslandActionStrip::enterCreationMode(
+    const QVector<StarterTemplate>& templates,
+    const QList<QPair<QString, QString>>& unpinnedDisplayAndPath,
+    const QString& defaultName
+) {
+    creationMode_ = true;
+    const QString baseDefault = defaultName.trimmed().isEmpty() ? QStringLiteral("sketch") : defaultName.trimmed();
+    typedNameCache_ = hasCSuffix(baseDefault) || hasCppSuffix(baseDefault)
+        ? baseDefault
+        : (baseDefault + QStringLiteral(".c"));
+
+    sourceCombo_->blockSignals(true);
+    sourceCombo_->clear();
+
+    bool hasBlank = false;
+    bool hasMulti = false;
+    for (const auto& t : templates) {
+        if (t.id == "blank_c" || t.id == "blank_cpp") hasBlank = true;
+        if (t.id == "multi_proj" || t.id == "multi_proj_cpp") hasMulti = true;
+    }
+
+    if (hasBlank) {
+        QVariantMap meta;
+        meta.insert("kind", "blank_auto");
+        meta.insert("isExisting", false);
+        sourceCombo_->addItem("Blank C / C++ File (.c / .cpp)", meta);
+    }
+
+    for (const auto& t : templates) {
+        if (t.id == "blank_c" || t.id == "blank_cpp" ||
+            t.id == "multi_proj" || t.id == "multi_proj_cpp") {
+            continue;
+        }
+        QVariantMap meta;
+        meta.insert("kind", "fixed");
+        meta.insert("isExisting", false);
+        meta.insert("id", t.id);
+        meta.insert("label", t.label);
+        meta.insert("defaultExt", t.defaultExt);
+        sourceCombo_->addItem(t.label, meta);
+    }
+
+    if (hasMulti) {
+        QVariantMap meta;
+        meta.insert("kind", "multi_auto");
+        meta.insert("isExisting", false);
+        sourceCombo_->addItem("Multi-File Project (C / C++)", meta);
+    }
+
+    if (!unpinnedDisplayAndPath.isEmpty()) {
+        sourceCombo_->insertSeparator(sourceCombo_->count());
+        for (const auto& [disp, path] : unpinnedDisplayAndPath) {
+            QVariantMap meta;
+            meta.insert("kind", "existing");
+            meta.insert("isExisting", true);
+            meta.insert("path", path);
+            meta.insert("label", disp);
+            sourceCombo_->addItem(QString("Open: %1").arg(disp), meta);
+        }
+    }
+    sourceCombo_->setCurrentIndex(0);
+    sourceCombo_->blockSignals(false);
+
+    nameEdit_->blockSignals(true);
+    nameEdit_->setText(typedNameCache_);
+    nameEdit_->blockSignals(false);
+
+    syncCreationInputState();
+
+    for (QWidget* w : std::initializer_list<QWidget*>{
+             btnPin_, btnRunCancel_, runSep_, btnMinimap_, btnWorldMenu_, btnViewMenu_, btnFullscreen_, btnSettings_}) {
+        w->hide();
+    }
+    creationContainer_->show();
+    adjustSize();
+    emit stripSizeChanged();
+
+    nameEdit_->setFocus(Qt::ShortcutFocusReason);
+    const int baseLen = stripSourceExt(nameEdit_->text()).size();
+    if (baseLen > 0) {
+        nameEdit_->setSelection(0, baseLen);
+    } else {
+        nameEdit_->selectAll();
+    }
+    emitCurrentDraft();
+}
+
+void IslandActionStrip::exitCreationMode() {
+    if (!creationMode_) return;
+    creationMode_ = false;
+    creationContainer_->hide();
+
+    btnPin_->show();
+    btnRunCancel_->setVisible(showRun_);
+    runSep_->setVisible(showRun_);
+    btnMinimap_->show();
+    btnWorldMenu_->show();
+    btnViewMenu_->show();
+    btnFullscreen_->show();
+    btnSettings_->show();
+
+    adjustSize();
+    emit stripSizeChanged();
+}
+
+void IslandActionStrip::syncCreationInputState() {
+    const QVariantMap meta = sourceCombo_->currentData().toMap();
+    const bool isExisting = meta.value("isExisting").toBool();
+    if (isExisting) {
+        nameEdit_->blockSignals(true);
+        nameEdit_->setText(meta.value("label").toString());
+        nameEdit_->blockSignals(false);
+        nameEdit_->setEnabled(false);
+        btnCreateConfirm_->setText("Add");
+        return;
+    }
+
+    nameEdit_->setEnabled(true);
+    QString restored = typedNameCache_;
+    const QString kind = meta.value("kind").toString();
+    if (kind == "fixed") {
+        const QString defExt = meta.value("defaultExt").toString();
+        if ((defExt == ".c" && hasCppSuffix(restored)) ||
+            (defExt == ".cpp" && hasCSuffix(restored))) {
+            restored = stripSourceExt(restored) + defExt;
+            typedNameCache_ = restored;
+        }
+    }
+    nameEdit_->blockSignals(true);
+    nameEdit_->setText(restored);
+    nameEdit_->blockSignals(false);
+    btnCreateConfirm_->setText("Create");
+}
+
+CreationDraft IslandActionStrip::currentCreationDraft() const {
+    CreationDraft d;
+    const QVariantMap meta = sourceCombo_->currentData().toMap();
+    d.isExistingFile = meta.value("isExisting").toBool();
+    if (d.isExistingFile) {
+        d.existingTargetPath = meta.value("path").toString();
+        d.displayTitle = meta.value("label").toString();
+        d.badgeSubtitle = QStringLiteral("Existing workspace file • Pin onto World");
+        return d;
+    }
+
+    const QString raw = nameEdit_->text().trimmed();
+    const QString kind = meta.value("kind").toString();
+    const bool cpp = hasCppSuffix(raw);
+
+    if (kind == "blank_auto") {
+        d.templateId = cpp ? QStringLiteral("blank_cpp") : QStringLiteral("blank_c");
+        d.extension = cpp ? QStringLiteral(".cpp") : QStringLiteral(".c");
+        d.fileName = raw;
+        const QString base = raw.isEmpty() ? QStringLiteral("untitled") : raw;
+        d.displayTitle = (hasCSuffix(base) || cpp) ? base : (base + d.extension);
+        d.badgeSubtitle = cpp ? QStringLiteral("Blank C++20 File (.cpp)") : QStringLiteral("Blank C17 File (.c)");
+    } else if (kind == "multi_auto") {
+        d.templateId = cpp ? QStringLiteral("multi_proj_cpp") : QStringLiteral("multi_proj");
+        d.extension = QStringLiteral("proj");
+        d.fileName = stripSourceExt(raw);
+        const QString base = d.fileName.isEmpty() ? QStringLiteral("untitled") : d.fileName;
+        d.displayTitle = base + (cpp ? QStringLiteral("/ (C++)") : QStringLiteral("/"));
+        d.badgeSubtitle = cpp
+            ? QStringLiteral("Multi-File C++ Project (main.cpp + helper.hpp/cpp)")
+            : QStringLiteral("Multi-File C Project (main.c + helper.h/c)");
+    } else {
+        d.templateId = meta.value("id").toString();
+        d.extension = meta.value("defaultExt").toString();
+        d.fileName = raw;
+        const QString base = raw.isEmpty() ? QStringLiteral("untitled") : raw;
+        d.displayTitle = (hasCSuffix(base) || cpp) ? base : (base + d.extension);
+        d.badgeSubtitle = meta.value("label").toString();
+    }
+    return d;
+}
+
+void IslandActionStrip::emitCurrentDraft() {
+    if (!creationMode_) return;
+    const CreationDraft d = currentCreationDraft();
+    emit creationDraftChanged(d.displayTitle, d.badgeSubtitle);
+}
+
+void IslandActionStrip::triggerConfirm() {
+    if (!creationMode_) return;
+    emit creationConfirmed(currentCreationDraft());
+}
+
+bool IslandActionStrip::eventFilter(QObject* watched, QEvent* event) {
+    if (creationMode_ && event->type() == QEvent::KeyPress) {
+        auto* ke = static_cast<QKeyEvent*>(event);
+        if (ke->key() == Qt::Key_Escape) {
+            emit creationCancelled();
+            return true;
+        }
+    }
+    return QFrame::eventFilter(watched, event);
 }
 
 void IslandActionStrip::mousePressEvent(QMouseEvent* event) { event->accept(); }

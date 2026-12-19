@@ -15,9 +15,9 @@ namespace cviz {
 
 /**
  * Compact header embedded directly into the Right (C / C++ Source) wing bar:
- *   [fileCombo ▾] [●] [+] [▶/■]  [status chip]
+ *   [fileCombo ▾] [●] [▶/■]  [status chip]
  * File combo uses AdjustToMinimumContentsLengthWithIcon so long names never push
- * [+], [▶/■], or wing [✕] off the narrow 14" header.
+ * [▶/■] or wing [✕] off the narrow 14" header.
  */
 class CodeHeaderBar final : public QWidget {
     Q_OBJECT
@@ -34,7 +34,6 @@ public:
 
 signals:
     void targetSelected(const QString& targetPath);
-    void newFileRequested();
     void runOrCancelRequested();
 
 private:
@@ -48,7 +47,6 @@ private:
 
     QComboBox* fileCombo_ = nullptr;
     QLabel* dirtyDot_ = nullptr;
-    QPushButton* btnNew_ = nullptr;
     QPushButton* btnRunCancel_ = nullptr;
     QLabel* statusChip_ = nullptr;
     QTimer toastTimer_;

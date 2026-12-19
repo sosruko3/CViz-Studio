@@ -56,6 +56,8 @@ public:
     bool isWingOpen(int index) const;
     bool isAnyWingOpen() const;
     bool isDraggingWing() const { return draggingWingIdx_ >= 0; }
+    void setCreationPreviewMuted(bool muted);
+    bool isCreationPreviewMuted() const { return creationPreviewMuted_; }
     void cancelActiveDrag();
 
     void setWingOpen(int index, bool open, bool requestAutoPan = true);
@@ -126,6 +128,7 @@ private:
     std::vector<int> dragStartRowWidths_;
     int draggingWingIdx_ = -1;
     bool stripFallbackActive_ = false;
+    bool creationPreviewMuted_ = false;
 };
 
 } // namespace cviz

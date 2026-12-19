@@ -1,4 +1,5 @@
 #include "ui/WorldCanvasView.hpp"
+#include "core/IslandPlacementEngine.hpp"
 #include "ui/ThemeColor.hpp"
 
 #include <QInputDevice>
@@ -168,6 +169,7 @@ void WorldCanvasView::removeIsland(const QString& id) {
 
 void WorldCanvasView::clearIslands() {
     camAnim_.stop();
+    endIslandCreationPreview(false, false);
     for (auto* it : islands_) {
         scene_.removeItem(it);
         delete it;
@@ -350,25 +352,127 @@ void WorldCanvasView::positionCornerHuds() {
 }
 
 QPointF WorldCanvasView::suggestNextIslandPos() const {
-    if (islands_.isEmpty()) return {0.0, 0.0};
-    qreal maxRight = 0.0;
-    qreal topY = 0.0;
-    bool first = true;
+    PlacementRequest req;
     for (auto* it : islands_) {
         const QRectF r = it->frameRectScene();
-        if (first || r.right() > maxRight) {
-            maxRight = r.right();
-            topY = r.top();
-            first = false;
+        req.existingRects.push_back({r.x(), r.y(), r.width(), r.height()});
+    }
+    const QString anchorId = !activeIslandId_.isEmpty() ? activeIslandId_ : lastFocusedIslandId_;
+    if (DsIslandItem* anchor = islands_.value(anchorId, nullptr)) {
+        const QRectF ar = anchor->frameRectScene();
+        req.anchorRect = {ar.x(), ar.y(), ar.width(), ar.height()};
+        req.hasAnchor = true;
+    }
+    const QRectF vp = currentCameraRect();
+    if (!vp.isEmpty()) {
+        req.viewportRect = {vp.x(), vp.y(), vp.width(), vp.height()};
+        req.hasViewport = true;
+    }
+    const WorldPoint pt = IslandPlacementEngine::suggestPosition(req);
+    return QPointF(pt.x, pt.y);
+}
+
+void WorldCanvasView::beginIslandCreationPreview(const QString& title, const QString& subtitle, bool smooth) {
+    const qreal curScale = std::max<qreal>(0.15, transform().m11());
+    if (!ghostIsland_) {
+        preCreateScale_ = curScale;
+        preCreateCenter_ = currentCameraRect().center();
+        preCreateAutoFit_ = autoFitEnabled_;
+        hasPreCreateCam_ = true;
+
+        ghostIsland_ = new GhostIslandItem();
+        ghostIsland_->setZValue(90.0);
+        ghostIsland_->setTheme(theme_);
+        scene_.addItem(ghostIsland_);
+        connect(ghostIsland_, &GhostIslandItem::doubleClicked, this, &WorldCanvasView::creationGhostDoubleClicked);
+    }
+
+    const QPointF ghostPos = suggestNextIslandPos();
+    ghostIsland_->setPos(ghostPos);
+    ghostIsland_->setPreviewInfo(title, subtitle);
+
+    if (viewport()->width() <= 0 || viewport()->height() <= 0) {
+        repositionOverlays();
+        return;
+    }
+
+    const QRectF ghostRect(ghostPos.x(), ghostPos.y(), GhostIslandItem::kWidth, GhostIslandItem::kHeight);
+    QRectF contextRect = ghostRect;
+
+    const QString anchorId = !activeIslandId_.isEmpty() ? activeIslandId_ : lastFocusedIslandId_;
+    DsIslandItem* anchor = islands_.value(anchorId, nullptr);
+    if (!anchor && !islands_.isEmpty()) {
+        qreal bestD = 1e18;
+        for (auto* it : islands_) {
+            const qreal d = QLineF(it->frameRectScene().center(), ghostRect.center()).length();
+            if (d < bestD) {
+                bestD = d;
+                anchor = it;
+            }
         }
     }
-    return {maxRight + 110.0, topY};
+    if (anchor) {
+        contextRect = contextRect.united(anchor->frameRectScene());
+    }
+
+    constexpr qreal kMinCreateScale = 0.36;
+    constexpr qreal kMaxCreateScale = 0.82;
+    const qreal availW = std::max<qreal>(260.0, viewport()->width() - 120.0);
+    const qreal availH = std::max<qreal>(200.0, viewport()->height() - 150.0);
+    const qreal rawContextScale = std::min(availW / contextRect.width(), availH / contextRect.height());
+    const qreal fitScale = std::clamp(rawContextScale, kMinCreateScale, kMaxCreateScale);
+
+    const QRectF vpScene = currentCameraRect();
+    const bool ghostComfortablyVisible = vpScene.width() > ghostRect.width() + 40.0 &&
+                                         vpScene.height() > ghostRect.height() + 60.0 &&
+                                         vpScene.adjusted(20.0, 44.0, -20.0, -20.0).contains(ghostRect);
+
+    if (curScale > kMaxCreateScale) {
+        autoFitEnabled_ = false;
+        animateCameraTo(fitScale, contextRect.center(), smooth);
+    } else if (curScale < kMinCreateScale) {
+        autoFitEnabled_ = false;
+        const qreal gentleIn = std::min(fitScale, std::clamp(curScale * 1.45, kMinCreateScale, 0.56));
+        animateCameraTo(gentleIn, contextRect.center(), smooth);
+    } else if (!ghostComfortablyVisible) {
+        autoFitEnabled_ = false;
+        animateCameraTo(curScale, contextRect.center(), smooth);
+    }
+
+    repositionOverlays();
+}
+
+void WorldCanvasView::updateIslandCreationPreview(const QString& title, const QString& subtitle) {
+    if (ghostIsland_) {
+        ghostIsland_->setPreviewInfo(title, subtitle);
+    }
+}
+
+QPointF WorldCanvasView::creationGhostPos() const {
+    return ghostIsland_ ? ghostIsland_->pos() : suggestNextIslandPos();
+}
+
+void WorldCanvasView::endIslandCreationPreview(bool restoreCamera, bool smooth) {
+    if (ghostIsland_) {
+        scene_.removeItem(ghostIsland_);
+        delete ghostIsland_;
+        ghostIsland_ = nullptr;
+    }
+    if (restoreCamera && hasPreCreateCam_) {
+        autoFitEnabled_ = preCreateAutoFit_;
+        animateCameraTo(preCreateScale_, preCreateCenter_, smooth);
+    }
+    hasPreCreateCam_ = false;
+    repositionOverlays();
 }
 
 void WorldCanvasView::setTheme(const Theme& theme) {
     theme_ = theme;
     for (auto* it : islands_) {
         it->setTheme(theme);
+    }
+    if (ghostIsland_) {
+        ghostIsland_->setTheme(theme);
     }
     if (selectionHud_) {
         selectionHud_->setTheme(theme);

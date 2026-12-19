@@ -71,16 +71,16 @@ QVector<StarterTemplate> loadStarterTemplates(const QString& templatesDir) {
     return out.isEmpty() ? defaultStarterTemplates() : out;
 }
 
-QList<QPair<QString, QString>> loadMultiFileStarter(const QString& templatesDir) {
+QList<QPair<QString, QString>> loadMultiFileStarter(const QString& templatesDir, const QString& templateId) {
     const QJsonArray arr = loadManifestArray(templatesDir);
-    if (arr.isEmpty()) return multiFileStarterFiles();
+    if (arr.isEmpty()) return multiFileStarterFiles(templateId);
 
     const QDir dir(templatesDir);
+    const QString wantedId = templateId.isEmpty() ? QStringLiteral("multi_proj") : templateId;
     for (const QJsonValue& val : arr) {
         if (!val.isObject()) continue;
         const QJsonObject obj = val.toObject();
-        if (obj.value("defaultExt").toString() != "proj" &&
-            obj.value("id").toString() != "multi_proj") {
+        if (obj.value("id").toString() != wantedId) {
             continue;
         }
         const QJsonArray files = obj.value("files").toArray();
@@ -96,7 +96,7 @@ QList<QPair<QString, QString>> loadMultiFileStarter(const QString& templatesDir)
         if (!out.isEmpty()) return out;
     }
 
-    return multiFileStarterFiles();
+    return multiFileStarterFiles(wantedId);
 }
 
 QVector<StarterTemplate> defaultStarterTemplates() {
@@ -119,10 +119,24 @@ QVector<StarterTemplate> defaultStarterTemplates() {
             "proj",
             "",
         },
+        {
+            "multi_proj_cpp",
+            "Multi-File C++ Project (folder)",
+            "proj",
+            "",
+        },
     };
 }
 
-QList<QPair<QString, QString>> multiFileStarterFiles() {
+QList<QPair<QString, QString>> multiFileStarterFiles(const QString& templateId) {
+    if (templateId == "multi_proj_cpp") {
+        return {
+            {
+                "main.cpp",
+                "#include <iostream>\n\nint main() {\n    return 0;\n}\n",
+            },
+        };
+    }
     return {
         {
             "main.c",

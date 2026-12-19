@@ -7,6 +7,7 @@
 #include "ui/CodeHeaderBar.hpp"
 #include "ui/ConsoleVarsDock.hpp"
 #include "ui/DsIslandItem.hpp"
+#include "ui/IslandActionStrip.hpp"
 #include "ui/IslandMiniPlayer.hpp"
 #include "ui/RegistersDock.hpp"
 #include "ui/SettingsDialog.hpp"
@@ -945,26 +946,33 @@ void testShortcutManagerAndSettingsTab() {
 void testExternalStarterTemplates() {
     const QString tplDir = QStringLiteral(CVIZ_SOURCE_DIR) + "/resources/templates";
     const QVector<StarterTemplate> templates = loadStarterTemplates(tplDir);
-    CHECK(templates.size() == 11);
+    CHECK(templates.size() == 12);
+    CHECK(templates[0].id == "blank_c");
+    CHECK(templates[1].id == "blank_cpp");
 
     bool sawMultiProj = false;
+    bool sawMultiProjCpp = false;
     for (const auto& t : templates) {
         CHECK(!t.id.isEmpty());
         CHECK(!t.label.isEmpty());
         CHECK(!t.defaultExt.isEmpty());
-        if (t.defaultExt == "proj") {
-            sawMultiProj = true;
-        } else {
-            CHECK(!t.code.isEmpty());
-        }
+        if (t.id == "multi_proj") sawMultiProj = true;
+        else if (t.id == "multi_proj_cpp") sawMultiProjCpp = true;
+        else CHECK(!t.code.isEmpty());
     }
-    CHECK(sawMultiProj);
+    CHECK(sawMultiProj && sawMultiProjCpp);
 
     const auto multiFiles = loadMultiFileStarter(tplDir);
     CHECK(multiFiles.size() == 3);
     CHECK(multiFiles[0].first == "list_helper.h" && !multiFiles[0].second.isEmpty());
     CHECK(multiFiles[1].first == "list_helper.c" && !multiFiles[1].second.isEmpty());
     CHECK(multiFiles[2].first == "main.c" && !multiFiles[2].second.isEmpty());
+
+    const auto multiCppFiles = loadMultiFileStarter(tplDir, "multi_proj_cpp");
+    CHECK(multiCppFiles.size() == 3);
+    CHECK(multiCppFiles[0].first == "list_helper.hpp" && !multiCppFiles[0].second.isEmpty());
+    CHECK(multiCppFiles[1].first == "list_helper.cpp" && !multiCppFiles[1].second.isEmpty());
+    CHECK(multiCppFiles[2].first == "main.cpp" && !multiCppFiles[2].second.isEmpty());
 
     // Fallback when directory is missing
     const auto fallback = loadStarterTemplates("/nonexistent/cviz/templates");
@@ -1032,6 +1040,116 @@ void testMacroTimelineMiniPlayer() {
     CHECK(!player->isHoverPreviewVisible());
 }
 
+void testSpatialIslandCreationPreview() {
+    TestHarness h;
+    h.settle(12);
+
+    auto* strip = h.view->actionStrip();
+    auto* mgr = h.view->wings();
+    CHECK(strip != nullptr && mgr != nullptr);
+
+    // 1) [+] button is always leftmost on IslandActionStrip (even when Run button is shown)
+    strip->setShowRunButton(true);
+    strip->setEmbeddedMode(false);
+    QApplication::processEvents();
+    auto* stripLay = qobject_cast<QHBoxLayout*>(strip->layout());
+    CHECK(stripLay != nullptr && stripLay->itemAt(0)->widget() == strip->addButton());
+
+    // 2) Code wing open before preview; zoomed in > 0.68x
+    mgr->setWingOpen(1, true, false);
+    h.settle(12);
+    CHECK(mgr->wing(1)->isVisible());
+    const qreal zoomedInScale = h.view->transform().m11();
+    CHECK(zoomedInScale > 0.68);
+
+    const QVector<StarterTemplate> tpls = {
+        {"blank_c", "Blank C17 File (.c)", ".c", "int main(){return 0;}"},
+        {"blank_cpp", "Blank C++20 File (.cpp)", ".cpp", "int main(){return 0;}"},
+        {"bst", "Binary Search Tree (.c)", ".c", "int main(){return 0;}"},
+        {"cpp_bst", "C++20 BST (.cpp)", ".cpp", "int main(){return 0;}"},
+        {"multi_proj", "Multi-File C Project", "proj", ""},
+        {"multi_proj_cpp", "Multi-File C++ Project", "proj", ""},
+    };
+    const QList<QPair<QString, QString>> unpinned = {
+        {"existing.c", "/tmp/existing.c"},
+    };
+
+    mgr->setCreationPreviewMuted(true);
+    strip->enterCreationMode(tpls, unpinned, "sketch");
+    const CreationDraft d0 = strip->currentCreationDraft();
+    // Combined Blank C/C++ is at index 0 and resolves .c vs .cpp by filename
+    CHECK(d0.templateId == "blank_c" && d0.extension == ".c" && d0.displayTitle == "sketch.c");
+    strip->creationNameEdit()->setText("graph.cpp");
+    const CreationDraft dCpp = strip->currentCreationDraft();
+    CHECK(dCpp.templateId == "blank_cpp" && dCpp.extension == ".cpp" && dCpp.displayTitle == "graph.cpp");
+    strip->creationNameEdit()->setText("sketch.c");
+
+    // Combined Multi-File Project resolves multi_proj vs multi_proj_cpp by extension
+    int multiIdx = -1;
+    for (int i = 0; i < strip->creationSourceCombo()->count(); ++i) {
+        if (strip->creationSourceCombo()->itemText(i).contains("Multi-File")) {
+            multiIdx = i;
+            break;
+        }
+    }
+    CHECK(multiIdx > 0);
+    strip->creationSourceCombo()->setCurrentIndex(multiIdx);
+    CHECK(strip->currentCreationDraft().templateId == "multi_proj");
+    strip->creationNameEdit()->setText("app.cpp");
+    CHECK(strip->currentCreationDraft().templateId == "multi_proj_cpp");
+    CHECK(strip->currentCreationDraft().fileName == "app");
+    strip->creationSourceCombo()->setCurrentIndex(0);
+    strip->creationNameEdit()->setText("sketch.c");
+
+    h.view->beginIslandCreationPreview(d0.displayTitle, d0.badgeSubtitle, false);
+    QApplication::processEvents();
+
+    // Wings hidden for unobstructed World preview while open state preserved; strip floats top-right
+    CHECK(!mgr->wing(1)->isVisible());
+    CHECK(mgr->isWingOpen(1));
+    CHECK(!strip->isEmbeddedMode());
+    CHECK(strip->geometry().right() <= h.view->viewport()->width());
+    CHECK(h.view->isIslandCreationPreviewActive());
+
+    // Camera zoomed out softly into [0.36, 0.82] band
+    const qreal previewScale = h.view->transform().m11();
+    CHECK(previewScale >= 0.36 - 0.01 && previewScale <= 0.82 + 0.01);
+
+    // Ghost sits cleanly separated from existing island (no overlap)
+    const QPointF gp = h.view->creationGhostPos();
+    const QRectF ghostR(gp.x(), gp.y(), GhostIslandItem::kWidth, GhostIslandItem::kHeight);
+    CHECK(!ghostR.intersects(h.isl->frameRectScene().adjusted(-80, -80, 80, 80)));
+
+    // Switching source combo to existing unpinned file locks name; switching back re-enables
+    const int existIdx = strip->creationSourceCombo()->count() - 1;
+    strip->creationSourceCombo()->setCurrentIndex(existIdx);
+    CHECK(!strip->creationNameEdit()->isEnabled());
+    strip->creationSourceCombo()->setCurrentIndex(0);
+    CHECK(strip->creationNameEdit()->isEnabled());
+
+    // Light optional nudge updates ghost pos cleanly
+    if (auto* g = h.view->ghostIsland()) {
+        g->setPos(gp + QPointF(40.0, 20.0));
+        CHECK(h.view->creationGhostPos() == gp + QPointF(40.0, 20.0));
+    }
+
+    // Cancel restores exact zoom scale and open wings
+    strip->exitCreationMode();
+    h.view->endIslandCreationPreview(true, false);
+    mgr->setCreationPreviewMuted(false);
+    QApplication::processEvents();
+    CHECK(!h.view->isIslandCreationPreviewActive());
+    CHECK(std::abs(h.view->transform().m11() - zoomedInScale) < 0.02);
+    CHECK(mgr->wing(1)->isVisible());
+
+    // 3) Zoomed way out (< 0.36x) zooms gently inward (not jumping above 0.56x)
+    h.view->setCameraRect(QRectF(-2500.0, -1800.0, 6200.0, 4200.0));
+    CHECK(h.view->transform().m11() < 0.36);
+    h.view->beginIslandCreationPreview("sketch.c", "Blank C17 File (.c)", false);
+    CHECK(h.view->transform().m11() >= 0.36 - 0.01 && h.view->transform().m11() <= 0.56 + 0.01);
+    h.view->endIslandCreationPreview(true, false);
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -1050,6 +1168,7 @@ int main(int argc, char** argv) {
     testShortcutManagerAndSettingsTab();
     testExternalStarterTemplates();
     testMacroTimelineMiniPlayer();
+    testSpatialIslandCreationPreview();
     std::printf("All layout_tests passed!\n");
     return 0;
 }

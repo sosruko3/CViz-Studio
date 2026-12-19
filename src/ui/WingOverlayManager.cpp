@@ -731,6 +731,12 @@ void WingOverlayManager::cancelActiveDrag() {
     reposition(lastActiveIsland_);
 }
 
+void WingOverlayManager::setCreationPreviewMuted(bool muted) {
+    if (creationPreviewMuted_ == muted) return;
+    creationPreviewMuted_ = muted;
+    reposition(lastActiveIsland_);
+}
+
 QRect WingOverlayManager::computeOpenUnionRect(const QRect& cardRect) const {
     QRect u = cardRect;
     const bool showPlayer = cardRect.width() >= 220;
@@ -767,10 +773,13 @@ void WingOverlayManager::reposition(DsIslandItem* activeIsland) {
         if (wasHidden || modeChanged) actionStrip_->raise();
     };
 
-    if (!activeIsland || scale < 0.35 || vp.width() < 200 || vp.height() < 150) {
+    const bool creationOpen = creationPreviewMuted_ || (actionStrip_ && actionStrip_->isCreationMode());
+    if (!activeIsland || scale < 0.35 || vp.width() < 200 || vp.height() < 150 || creationOpen) {
         if (draggingWingIdx_ >= 0) cancelActiveDrag();
         if (activeIsland) activeIsland->setEmbeddedStripWidthScene(0.0);
-        releaseFocusIfOwned(wings_[1]);
+        if (!creationOpen) {
+            releaseFocusIfOwned(wings_[1]);
+        }
         miniPlayer_->hide();
         if (dropPreview_) dropPreview_->hide();
         for (int i = 0; i < kNumWings; ++i) {

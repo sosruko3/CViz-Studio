@@ -30,14 +30,6 @@ CodeHeaderBar::CodeHeaderBar(QWidget* parent)
     dirtyDot_->hide();
     lay->addWidget(dirtyDot_, 0, Qt::AlignVCenter);
 
-    btnNew_ = new QPushButton(this);
-    btnNew_->setObjectName("IconToolButton");
-    btnNew_->setFixedSize(26, 26);
-    btnNew_->setIconSize(QSize(13, 13));
-    btnNew_->setCursor(Qt::PointingHandCursor);
-    btnNew_->setToolTip("New C / C++ file or multi-file project");
-    lay->addWidget(btnNew_, 0, Qt::AlignVCenter);
-
     btnRunCancel_ = new QPushButton(this);
     btnRunCancel_->setObjectName("RunIconButton");
     btnRunCancel_->setFixedSize(28, 26);
@@ -60,7 +52,6 @@ CodeHeaderBar::CodeHeaderBar(QWidget* parent)
     connect(fileCombo_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int idx) {
         if (idx >= 0) emit targetSelected(fileCombo_->itemData(idx).toString());
     });
-    connect(btnNew_, &QPushButton::clicked, this, &CodeHeaderBar::newFileRequested);
     connect(btnRunCancel_, &QPushButton::clicked, this, &CodeHeaderBar::runOrCancelRequested);
 }
 
@@ -133,10 +124,8 @@ void CodeHeaderBar::updateStatusStyle() {
 }
 
 void CodeHeaderBar::updateIcons() {
-    const QColor fg = themeColor(theme_, "text1", QColor("#cbd5e1"));
     const QColor fgRun = themeOnColor(theme_, "onAccentStrong", themeColor(theme_, "accentStrong", QColor("#0284c7")));
 
-    btnNew_->setIcon(makeUiIcon(UiIcon::Plus, fg, 13));
     btnRunCancel_->setIcon(
         running_ ? makeUiIcon(UiIcon::Stop, themeColor(theme_, "text0", fgRun), 13)
                  : makeUiIcon(UiIcon::Play, fgRun, 13)

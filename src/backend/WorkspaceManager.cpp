@@ -204,7 +204,7 @@ bool WorkspaceManager::createTargetFromTemplate(
             return false;
         }
         QDir pd(dest);
-        for (const auto& [fn, code] : loadMultiFileStarter(templatesDir_)) {
+        for (const auto& [fn, code] : loadMultiFileStarter(templatesDir_, chosen.id)) {
             if (!saveFileAtomic(pd.filePath(fn), code, errorOut)) {
                 return false;
             }
