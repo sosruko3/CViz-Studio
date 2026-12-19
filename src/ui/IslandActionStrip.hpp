@@ -65,6 +65,7 @@ public:
 
     // Inspection / test helpers
     QPushButton* addButton() const { return btnPin_; }
+    QPushButton* minimapButton() const { return btnMinimap_; }
     QLineEdit* creationNameEdit() const { return nameEdit_; }
     QComboBox* creationSourceCombo() const { return sourceCombo_; }
 

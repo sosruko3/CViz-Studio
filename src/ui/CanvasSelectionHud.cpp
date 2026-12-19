@@ -1,4 +1,5 @@
 #include "ui/CanvasSelectionHud.hpp"
+#include "ui/IconFactory.hpp"
 #include "ui/ThemeColor.hpp"
 
 #include <QFileInfo>
@@ -33,19 +34,26 @@ CanvasSelectionHud::CanvasSelectionHud(QWidget* parent)
     statusPill_ = new QLabel(this);
 
     btnPrimary_ = new QPushButton("Alloc", this);
-    btnPrev_ = new QPushButton("◀ Δ", this);
-    btnNext_ = new QPushButton("▶ Δ", this);
-    btnClear_ = new QPushButton("✕", this);
+    btnPrev_ = new QPushButton("Δ", this);
+    btnNext_ = new QPushButton("Δ", this);
+    btnNext_->setLayoutDirection(Qt::RightToLeft);
+    btnClear_ = new QPushButton(this);
 
     btnPrimary_->setCursor(Qt::PointingHandCursor);
     btnPrev_->setCursor(Qt::PointingHandCursor);
     btnNext_->setCursor(Qt::PointingHandCursor);
     btnClear_->setCursor(Qt::PointingHandCursor);
 
+    btnPrev_->setIconSize(QSize(12, 12));
+    btnNext_->setIconSize(QSize(12, 12));
+    btnClear_->setIconSize(QSize(12, 12));
+
     btnPrev_->setToolTip("Jump to previous change (Δ)");
     btnNext_->setToolTip("Jump to next change (Δ)");
     btnClear_->setToolTip("Clear selection (Esc)");
-    btnClear_->setFixedWidth(24);
+    btnClear_->setFixedWidth(26);
+
+    setTheme(Theme{});
 
     lay->addWidget(badgeDot_);
     lay->addWidget(titleLbl_);
@@ -94,6 +102,10 @@ void CanvasSelectionHud::setTheme(const Theme& theme) {
                 "font-family: 'JetBrains Mono', monospace; font-size: 10px;")
             .arg(amber.name(), bg2.name())
     );
+
+    btnPrev_->setIcon(makeUiIcon(UiIcon::ChevronLeft, text0, 12));
+    btnNext_->setIcon(makeUiIcon(UiIcon::ChevronRight, text0, 12));
+    btnClear_->setIcon(makeUiIcon(UiIcon::Close, text0, 12));
 }
 
 void CanvasSelectionHud::updateButtonStates(

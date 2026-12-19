@@ -1,4 +1,6 @@
 #include "ui/WingShellWidget.hpp"
+#include "ui/IconFactory.hpp"
+#include "ui/ThemeColor.hpp"
 
 #include <QEvent>
 #include <QHoverEvent>
@@ -30,10 +32,10 @@ WingShellWidget::WingShellWidget(WingSide side, const QString& shortcutHint, int
     headerLay_->setContentsMargins(6, 3, 6, 3);
     headerLay_->setSpacing(4);
 
-    dragGrip_ = new QLabel("⋮⋮", headerBar_);
+    dragGrip_ = new QLabel(headerBar_);
     dragGrip_->setObjectName("WingDragGrip");
     dragGrip_->setAlignment(Qt::AlignCenter);
-    dragGrip_->setFixedSize(14, 20);
+    dragGrip_->setFixedSize(16, 20);
     dragGrip_->setCursor(Qt::OpenHandCursor);
     dragGrip_->setToolTip("Drag to dock around Island (Left / Right / Bottom / Top)");
     dragGrip_->installEventFilter(this);
@@ -57,12 +59,15 @@ WingShellWidget::WingShellWidget(WingSide side, const QString& shortcutHint, int
     hintLbl_->setVisible(!shortcutHint_.isEmpty());
     headerLay_->addWidget(hintLbl_, 0, Qt::AlignVCenter);
 
-    btnClose_ = new QPushButton("✕", headerBar_);
+    btnClose_ = new QPushButton(headerBar_);
     btnClose_->setObjectName("WingCloseBtn");
     btnClose_->setFixedSize(20, 20);
+    btnClose_->setIconSize(QSize(12, 12));
     btnClose_->setToolTip(QString("Collapse wing (%1 or Esc)").arg(shortcutHint_));
     btnClose_->setCursor(Qt::PointingHandCursor);
     headerLay_->addWidget(btnClose_, 0, Qt::AlignVCenter);
+
+    applyTheme(Theme{});
 
     rootLay_->addWidget(headerBar_);
 
@@ -104,6 +109,15 @@ void WingShellWidget::setCompactHint(const QString& hint) {
     }
     if (btnClose_) {
         btnClose_->setToolTip(QString("Collapse wing (%1 or Esc)").arg(shortcutHint_));
+    }
+}
+
+void WingShellWidget::applyTheme(const Theme& theme) {
+    if (dragGrip_) {
+        dragGrip_->setPixmap(makeUiIconPixmap(UiIcon::GripVertical, themeColor(theme, "text2", QColor("#94a3b8")), 13));
+    }
+    if (btnClose_) {
+        btnClose_->setIcon(makeUiIcon(UiIcon::Close, themeColor(theme, "text1", QColor("#cbd5e1")), 12));
     }
 }
 

@@ -53,7 +53,7 @@ IslandActionStrip::IslandActionStrip(QWidget* parent)
     btnPin_->setIconSize(QSize(15, 15));
     btnPin_->setCursor(Qt::PointingHandCursor);
     btnPin_->setToolTip("New or Pin Data Structure Island onto World Map (N / Ctrl+N)");
-    lay->addWidget(btnPin_);
+    lay->addWidget(btnPin_, 0, Qt::AlignVCenter);
 
     btnRunCancel_ = new QPushButton(this);
     btnRunCancel_->setObjectName("RunIconButton");
@@ -62,7 +62,7 @@ IslandActionStrip::IslandActionStrip(QWidget* parent)
     btnRunCancel_->setCursor(Qt::PointingHandCursor);
     btnRunCancel_->setToolTip("Run / Save & Run trace (R)");
     btnRunCancel_->hide();
-    lay->addWidget(btnRunCancel_);
+    lay->addWidget(btnRunCancel_, 0, Qt::AlignVCenter);
 
     runSep_ = new QFrame(this);
     runSep_->setObjectName("HeaderSeparator");
@@ -78,7 +78,7 @@ IslandActionStrip::IslandActionStrip(QWidget* parent)
     btnMinimap_->setIconSize(QSize(15, 15));
     btnMinimap_->setCursor(Qt::PointingHandCursor);
     btnMinimap_->setToolTip("Toggle World Minimap (M) — visible when no island is active");
-    lay->addWidget(btnMinimap_);
+    lay->addWidget(btnMinimap_, 0, Qt::AlignVCenter);
 
     btnWorldMenu_ = new QToolButton(this);
     btnWorldMenu_->setObjectName("IconMenuButton");
@@ -93,7 +93,7 @@ IslandActionStrip::IslandActionStrip(QWidget* parent)
     worldMenu->addSeparator();
     auto* actClear = worldMenu->addAction("Clear World (Single Mode)");
     btnWorldMenu_->setMenu(worldMenu);
-    lay->addWidget(btnWorldMenu_);
+    lay->addWidget(btnWorldMenu_, 0, Qt::AlignVCenter);
 
     btnViewMenu_ = new QToolButton(this);
     btnViewMenu_->setObjectName("IconMenuButton");
@@ -152,7 +152,7 @@ IslandActionStrip::IslandActionStrip(QWidget* parent)
         });
     }
     btnViewMenu_->setMenu(viewMenu);
-    lay->addWidget(btnViewMenu_);
+    lay->addWidget(btnViewMenu_, 0, Qt::AlignVCenter);
 
     btnFullscreen_ = new QPushButton(this);
     btnFullscreen_->setObjectName("IconToolButton");
@@ -161,7 +161,7 @@ IslandActionStrip::IslandActionStrip(QWidget* parent)
     btnFullscreen_->setIconSize(QSize(15, 15));
     btnFullscreen_->setCursor(Qt::PointingHandCursor);
     btnFullscreen_->setToolTip("Toggle Fullscreen (F11)");
-    lay->addWidget(btnFullscreen_);
+    lay->addWidget(btnFullscreen_, 0, Qt::AlignVCenter);
 
     btnSettings_ = new QPushButton(this);
     btnSettings_->setObjectName("IconToolButton");
@@ -169,11 +169,14 @@ IslandActionStrip::IslandActionStrip(QWidget* parent)
     btnSettings_->setIconSize(QSize(15, 15));
     btnSettings_->setCursor(Qt::PointingHandCursor);
     btnSettings_->setToolTip("Settings, Language Standard & Themes");
-    lay->addWidget(btnSettings_);
+    lay->addWidget(btnSettings_, 0, Qt::AlignVCenter);
 
     connect(btnRunCancel_, &QPushButton::clicked, this, &IslandActionStrip::runOrCancelRequested);
     connect(btnPin_, &QPushButton::clicked, this, &IslandActionStrip::pinIslandRequested);
-    connect(btnMinimap_, &QPushButton::toggled, this, &IslandActionStrip::minimapToggled);
+    connect(btnMinimap_, &QPushButton::toggled, this, [this](bool enabled) {
+        updateIcons();
+        emit minimapToggled(enabled);
+    });
     connect(actSaveAs, &QAction::triggered, this, &IslandActionStrip::saveWorldAsRequested);
     connect(actOpen, &QAction::triggered, this, &IslandActionStrip::openWorldRequested);
     connect(actClear, &QAction::triggered, this, &IslandActionStrip::clearWorldRequested);
@@ -187,6 +190,7 @@ IslandActionStrip::IslandActionStrip(QWidget* parent)
     connect(actPerfHud_, &QAction::toggled, this, &IslandActionStrip::perfHudToggled);
     connect(actResetWings, &QAction::triggered, this, &IslandActionStrip::resetWingLayoutRequested);
 
+    connect(btnFullscreen_, &QPushButton::toggled, this, [this](bool) { updateIcons(); });
     connect(btnFullscreen_, &QPushButton::clicked, this, &IslandActionStrip::fullscreenToggled);
     connect(btnSettings_, &QPushButton::clicked, this, &IslandActionStrip::settingsRequested);
 
@@ -215,9 +219,10 @@ IslandActionStrip::IslandActionStrip(QWidget* parent)
     btnCreateConfirm_->setCursor(Qt::PointingHandCursor);
     btnCreateConfirm_->setToolTip("Create & place island at preview location (Enter)");
 
-    btnCreateCancel_ = new QPushButton("✕", creationContainer_);
+    btnCreateCancel_ = new QPushButton(creationContainer_);
     btnCreateCancel_->setObjectName("IconToolButton");
     btnCreateCancel_->setFixedSize(26, 26);
+    btnCreateCancel_->setIconSize(QSize(14, 14));
     btnCreateCancel_->setCursor(Qt::PointingHandCursor);
     btnCreateCancel_->setToolTip("Cancel creation (Esc)");
 
@@ -392,8 +397,15 @@ void IslandActionStrip::updateIcons() {
     btnMinimap_->setIcon(makeUiIcon(UiIcon::Minimap, btnMinimap_->isChecked() ? fgActive : fg, 15));
     btnWorldMenu_->setIcon(makeUiIcon(UiIcon::World, fg, 15));
     btnViewMenu_->setIcon(makeUiIcon(UiIcon::ViewEye, fg, 15));
-    btnFullscreen_->setIcon(makeUiIcon(UiIcon::Fullscreen, btnFullscreen_->isChecked() ? fgActive : fg, 15));
+    btnFullscreen_->setIcon(makeUiIcon(
+        btnFullscreen_->isChecked() ? UiIcon::FullscreenExit : UiIcon::Fullscreen,
+        btnFullscreen_->isChecked() ? fgActive : fg,
+        15
+    ));
     btnSettings_->setIcon(makeUiIcon(UiIcon::Settings, fg, 15));
+    if (btnCreateCancel_) {
+        btnCreateCancel_->setIcon(makeUiIcon(UiIcon::Close, fg, 14));
+    }
 }
 
 void IslandActionStrip::enterCreationMode(

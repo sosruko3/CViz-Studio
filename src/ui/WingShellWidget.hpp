@@ -1,5 +1,6 @@
 #pragma once
 
+#include "backend/ThemeManager.hpp"
 #include "ui/AppSettingsStore.hpp"
 
 #include <QFrame>
@@ -33,6 +34,7 @@ public:
     void setSide(WingSide side);
     void setRightResizeLocked(bool locked) { rightResizeLocked_ = locked; }
     void setCompactHint(const QString& hint);
+    void applyTheme(const Theme& theme);
     void cancelHeaderDrag();
     bool isDraggingHeader() const { return draggingHeader_; }
 

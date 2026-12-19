@@ -20,7 +20,7 @@ AppSettings AppSettingsStore::load() {
     s.showAllFields = qs.value("app/showAllFields", true).toBool();
     s.maxSteps = qs.value("app/maxSteps", 400).toInt();
     s.maxNodes = qs.value("app/maxNodes", 80).toInt();
-    s.playbackSpeed = qs.value("app/playbackSpeed", 1.0).toDouble();
+    s.playbackSpeed = std::clamp(qs.value("app/playbackSpeed", 1.0).toDouble(), 1.0, 4.0);
     s.inputSensitivity = std::clamp(qs.value("app/inputSensitivity", 1.0).toDouble(), 0.5, 2.0);
     s.showCostPills = qs.value("app/showCostPills", true).toBool();
     s.showVarAddresses = qs.value("app/showVarAddresses", false).toBool();

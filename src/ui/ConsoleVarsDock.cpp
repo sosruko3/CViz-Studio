@@ -1,4 +1,5 @@
 #include "ui/ConsoleVarsDock.hpp"
+#include "ui/IconFactory.hpp"
 #include "ui/ThemeColor.hpp"
 
 #include <QApplication>
@@ -77,19 +78,23 @@ void ConsoleVarsDock::setupUi() {
     conHdrLay->setContentsMargins(0, 0, 0, 0);
     conHdrLay->setSpacing(4);
 
-    btnConsoleToggle_ = new QPushButton("▸ Console (0)", consolePane);
+    btnConsoleToggle_ = new QPushButton("Console (0)", consolePane);
     btnConsoleToggle_->setObjectName("ConsoleToggleBar");
     btnConsoleToggle_->setCheckable(true);
     btnConsoleToggle_->setChecked(false);
+    btnConsoleToggle_->setIconSize(QSize(12, 12));
     btnConsoleToggle_->setCursor(Qt::PointingHandCursor);
     btnConsoleToggle_->setFixedHeight(21);
 
     btnCopyConsole_ = new QPushButton("Copy", consolePane);
     btnCopyConsole_->setObjectName("CompactModeBtn");
+    btnCopyConsole_->setIconSize(QSize(12, 12));
     btnCopyConsole_->setFixedHeight(21);
     btnCopyConsole_->setCursor(Qt::PointingHandCursor);
     btnCopyConsole_->setToolTip("Copy stdout output to clipboard");
     btnCopyConsole_->hide();
+
+    updateIcons();
 
     conHdrLay->addWidget(btnConsoleToggle_, 1);
     conHdrLay->addWidget(btnCopyConsole_);
@@ -180,7 +185,15 @@ void ConsoleVarsDock::resizeEvent(QResizeEvent* event) {
 }
 
 void ConsoleVarsDock::updateConsoleToggleLabel(int outLines) {
-    btnConsoleToggle_->setText(QString("%1 Console (%2)").arg(consoleExpanded_ ? "▾" : "▸").arg(outLines));
+    btnConsoleToggle_->setText(QString("Console (%1)").arg(outLines));
+    updateIcons();
+}
+
+void ConsoleVarsDock::updateIcons() {
+    const QColor fg = themeColor(theme_, "text1", QColor("#cbd5e1"));
+    btnConsoleToggle_->setIcon(makeUiIcon(
+        consoleExpanded_ ? UiIcon::ChevronDown : UiIcon::ChevronRight, fg, 12));
+    btnCopyConsole_->setIcon(makeUiIcon(UiIcon::Copy, fg, 12));
 }
 
 void ConsoleVarsDock::syncConsoleSplitHeight(bool expanded) {
@@ -206,6 +219,7 @@ void ConsoleVarsDock::syncConsoleSplitHeight(bool expanded) {
 
 void ConsoleVarsDock::applyTheme(const Theme& theme) {
     theme_ = theme;
+    updateIcons();
     if (lastStep_) {
         renderStep(lastStep_, lastPrevStep_, lastSelectedFrameIdx_, lastTraceTruncated_);
     }

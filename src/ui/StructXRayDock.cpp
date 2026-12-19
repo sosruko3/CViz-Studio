@@ -1,4 +1,5 @@
 #include "ui/StructXRayDock.hpp"
+#include "ui/IconFactory.hpp"
 #include "ui/ThemeColor.hpp"
 
 #include <QBrush>
@@ -222,11 +223,17 @@ void StructXRayDock::setupUi() {
     structCombo_->setFixedHeight(22);
     summaryLbl_ = new QLabel("", hdr);
     summaryLbl_->setObjectName("AccentLabel");
+    optIconLbl_ = new QLabel(hdr);
+    optIconLbl_->setFixedSize(14, 14);
+    optIconLbl_->setAlignment(Qt::AlignCenter);
+    optIconLbl_->hide();
     optStatusLbl_ = new QLabel("", hdr);
-    btnTable_ = new QPushButton("Table ▾", hdr);
+    btnTable_ = new QPushButton("Table", hdr);
     btnTable_->setObjectName("CompactModeBtn");
     btnTable_->setCheckable(true);
     btnTable_->setChecked(false);
+    btnTable_->setIconSize(QSize(12, 12));
+    btnTable_->setLayoutDirection(Qt::RightToLeft);
     btnTable_->setFixedHeight(22);
     btnTable_->setCursor(Qt::PointingHandCursor);
     btnTable_->setToolTip("Show/hide full-width field offsets table");
@@ -235,6 +242,7 @@ void StructXRayDock::setupUi() {
     hdrLay->addWidget(structCombo_, 1);
     hdrLay->addWidget(summaryLbl_);
     hdrLay->addSpacing(2);
+    hdrLay->addWidget(optIconLbl_);
     hdrLay->addWidget(optStatusLbl_);
     hdrLay->addWidget(btnTable_);
     rootLay->addWidget(hdr);
@@ -276,16 +284,24 @@ void StructXRayDock::setupUi() {
 
     connect(btnTable_, &QPushButton::toggled, this, [this](bool show) {
         fieldsTable_->setVisible(show);
-        btnTable_->setText(show ? "Table ▴" : "Table ▾");
+        updateTableIcon();
     });
     connect(structCombo_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) {
         renderSelected();
     });
+    updateTableIcon();
+}
+
+void StructXRayDock::updateTableIcon() {
+    const QColor fg = themeColor(theme_, "text1", QColor("#cbd5e1"));
+    btnTable_->setIcon(makeUiIcon(
+        btnTable_->isChecked() ? UiIcon::ChevronUp : UiIcon::ChevronDown, fg, 12));
 }
 
 void StructXRayDock::applyTheme(const Theme& theme) {
     theme_ = theme;
     gridWidget_->setTheme(theme);
+    updateTableIcon();
     renderSelected();
 }
 
@@ -324,6 +340,7 @@ void StructXRayDock::renderSelected() {
     auto it = layouts_.find(name.toStdString());
     if (it == layouts_.end()) {
         summaryLbl_->clear();
+        optIconLbl_->hide();
         optStatusLbl_->clear();
         optStatusLbl_->setToolTip(QString());
         gridWidget_->setAnalysis(StructXRayAnalysis{});
@@ -346,13 +363,17 @@ void StructXRayDock::renderSelected() {
             .arg(QString::number(analysis.wastedPercent, 'f', 1))
     );
     if (analysis.bytesSaved > 0) {
-        optStatusLbl_->setText(QString("⚡ Save %1B").arg(analysis.bytesSaved));
-        optStatusLbl_->setStyleSheet(QString("color: %1; font-weight: 700; font-size: 11px;")
-                                         .arg(themeColor(theme_, "amber", QColor("#fbbf24")).name()));
+        const QColor amber = themeColor(theme_, "amber", QColor("#fbbf24"));
+        optIconLbl_->setPixmap(makeUiIconPixmap(UiIcon::Zap, amber, 12));
+        optIconLbl_->show();
+        optStatusLbl_->setText(QString("Save %1B").arg(analysis.bytesSaved));
+        optStatusLbl_->setStyleSheet(QString("color: %1; font-weight: 700; font-size: 11px;").arg(amber.name()));
     } else {
-        optStatusLbl_->setText("✓ Optimal");
-        optStatusLbl_->setStyleSheet(QString("color: %1; font-weight: 600; font-size: 11px;")
-                                         .arg(themeColor(theme_, "green", QColor("#34d399")).name()));
+        const QColor green = themeColor(theme_, "green", QColor("#34d399"));
+        optIconLbl_->setPixmap(makeUiIconPixmap(UiIcon::Check, green, 12));
+        optIconLbl_->show();
+        optStatusLbl_->setText("Optimal");
+        optStatusLbl_->setStyleSheet(QString("color: %1; font-weight: 600; font-size: 11px;").arg(green.name()));
     }
     optStatusLbl_->setToolTip(QString::fromStdString(analysis.suggestionText));
     gridWidget_->setAnalysis(analysis);

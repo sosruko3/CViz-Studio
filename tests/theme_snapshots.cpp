@@ -6,6 +6,7 @@
 #include "ui/CodeHeaderBar.hpp"
 #include "ui/ConsoleVarsDock.hpp"
 #include "ui/DsIslandItem.hpp"
+#include "ui/IconFactory.hpp"
 #include "ui/RegistersDock.hpp"
 #include "ui/StructXRayDock.hpp"
 #include "ui/WingOverlayManager.hpp"
@@ -40,6 +41,7 @@ int main(int argc, char** argv) {
     QApplication app(argc, argv);
 
     const QString root = QString::fromUtf8(CVIZ_SOURCE_DIR);
+    cviz::setUiIconsDir(root + "/resources/icons/ui");
     const QString outDirPath = (argc > 1) ? QString::fromUtf8(argv[1]) : QStringLiteral("/tmp/cviz_theme_previews");
     QDir().mkpath(outDirPath);
 

@@ -268,8 +268,6 @@ QPushButton#IconToolButton, QToolButton#IconToolButton {
   border: 1px solid {{border}};
   border-radius: 5px;
   padding: 2px;
-  min-width: 24px;
-  min-height: 24px;
 }
 
 QPushButton#IconToolButton:hover, QToolButton#IconToolButton:hover {
@@ -311,7 +309,6 @@ QToolButton#IconMenuButton {
   border: 1px solid {{border}};
   border-radius: 5px;
   padding: 2px 12px 2px 4px;
-  min-height: 24px;
 }
 
 QToolButton#IconMenuButton:hover {
@@ -385,8 +382,6 @@ QFrame#IslandActionStrip[embedded="true"] {
 QFrame#IslandActionStrip[embedded="true"] QPushButton#IconToolButton {
   background-color: transparent;
   border: 1px solid transparent;
-  min-width: 26px;
-  min-height: 24px;
   padding: 2px;
 }
 
@@ -405,7 +400,6 @@ QFrame#IslandActionStrip[embedded="true"] QPushButton#IconToolButton:checked {
 QFrame#IslandActionStrip[embedded="true"] QToolButton#IconMenuButton {
   background-color: transparent;
   border: 1px solid transparent;
-  min-height: 24px;
   padding: 2px 12px 2px 4px;
 }
 

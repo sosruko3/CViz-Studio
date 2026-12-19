@@ -63,7 +63,7 @@ const QVector<ShortcutSpec>& ShortcutManager::allShortcuts() {
         {"Playback", "Shift+F10", "Global", "Step out of current function call", true},
         {"Playback", "Home", "World", "Jump to first step", true},
         {"Playback", "End", "World", "Jump to last step", true},
-        {"Playback", "S", "World", "Cycle playback speed (0.5x → 1x → 2x → 4x)", true},
+        {"Playback", "S", "World", "Cycle playback speed (1x → 2x → 4x)", true},
 
         // Canvas & Navigation
         {"Canvas & Navigation", "F", "World", "Fit active island to viewport", true},

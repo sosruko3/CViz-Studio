@@ -340,6 +340,11 @@ void WingOverlayManager::toggleSubTab(int wingIndex) {
 void WingOverlayManager::applyTheme(const Theme& theme) {
     miniPlayer_->applyTheme(theme);
     actionStrip_->applyTheme(theme);
+    for (int i = 0; i < kNumWings; ++i) {
+        if (wings_[static_cast<size_t>(i)]) {
+            wings_[static_cast<size_t>(i)]->applyTheme(theme);
+        }
+    }
     if (dropPreview_) {
         dropPreview_->setAccentColor(themeColor(theme, "accent", QColor("#38bdf8")));
     }

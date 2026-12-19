@@ -1,4 +1,5 @@
 #include "ui/IslandMiniPlayer.hpp"
+#include "ui/IconFactory.hpp"
 #include "ui/ThemeColor.hpp"
 
 #include <QFont>
@@ -278,10 +279,10 @@ IslandMiniPlayer::IslandMiniPlayer(QWidget* parent)
     lay->setContentsMargins(6, 3, 6, 3);
     lay->setSpacing(4);
 
-    btnPrev_ = new QPushButton("◀", this);
-    btnPlay_ = new QPushButton("▶", this);
+    btnPrev_ = new QPushButton(this);
+    btnPlay_ = new QPushButton(this);
     btnPlay_->setObjectName("PrimaryButton");
-    btnNext_ = new QPushButton("▶", this);
+    btnNext_ = new QPushButton(this);
 
     btnPrev_->setToolTip("Previous step (Left / F7)");
     btnPlay_->setToolTip("Play / Pause (Space)");
@@ -289,8 +290,10 @@ IslandMiniPlayer::IslandMiniPlayer(QWidget* parent)
 
     for (auto* b : {btnPrev_, btnPlay_, btnNext_}) {
         b->setFixedSize(26, 24);
+        b->setIconSize(QSize(13, 13));
         b->setCursor(Qt::PointingHandCursor);
     }
+    updateIcons();
 
     stepSlider_ = new MiniTimelineSlider(this);
     stepSlider_->setMinimum(0);
@@ -306,7 +309,7 @@ IslandMiniPlayer::IslandMiniPlayer(QWidget* parent)
     counterLbl_->setMinimumWidth(46);
 
     btnSpeed_ = new QPushButton("1×", this);
-    btnSpeed_->setToolTip("Cycle playback speed (0.5× → 1× → 2× → 4×, or press S)");
+    btnSpeed_->setToolTip("Cycle playback speed (1× → 2× → 4×, or press S)");
     btnSpeed_->setFixedSize(36, 24);
     btnSpeed_->setCursor(Qt::PointingHandCursor);
 
@@ -341,7 +344,7 @@ IslandMiniPlayer::~IslandMiniPlayer() {
 }
 
 void IslandMiniPlayer::cycleSpeed() {
-    static constexpr std::array<double, 4> kSpeeds{0.5, 1.0, 2.0, 4.0};
+    static constexpr std::array<double, 3> kSpeeds{1.0, 2.0, 4.0};
     double next = kSpeeds[0];
     for (size_t i = 0; i < kSpeeds.size(); ++i) {
         if (speed_ < kSpeeds[i] - 0.05) {
@@ -374,7 +377,10 @@ void IslandMiniPlayer::updatePlayback(int currentStep, int totalSteps, bool play
     counterLbl_->setText(
         totalSteps > 0 ? QString("%1/%2").arg(currentStep + 1).arg(totalSteps) : QStringLiteral("0/0")
     );
-    btnPlay_->setText(playing ? QStringLiteral("⏸") : QStringLiteral("▶"));
+    if (playing_ != playing) {
+        playing_ = playing;
+        updateIcons();
+    }
     btnSpeed_->setText(formatSpeedText(speed));
     if (totalSteps <= 0) hideHoverPill();
 }
@@ -394,6 +400,7 @@ void IslandMiniPlayer::setTimelineAnalysis(const TimelineAnalysis* analysis) {
 void IslandMiniPlayer::applyTheme(const Theme& theme) {
     theme_ = theme;
     stepSlider_->setTheme(theme);
+    updateIcons();
     if (hoverPill_) {
         const QString bg = themeColor(theme, "bg2", QColor("#182132")).name();
         const QString border = themeColor(theme, "borderStrong", QColor("#475569")).name();
@@ -409,6 +416,14 @@ void IslandMiniPlayer::applyTheme(const Theme& theme) {
             "}"
         ).arg(bg, border, fg));
     }
+}
+
+void IslandMiniPlayer::updateIcons() {
+    const QColor fg = themeColor(theme_, "text1", QColor("#cbd5e1"));
+    const QColor fgPlay = themeOnColor(theme_, "onAccentStrong", themeColor(theme_, "accentStrong", QColor("#0284c7")));
+    btnPrev_->setIcon(makeUiIcon(UiIcon::ChevronLeft, fg, 13));
+    btnPlay_->setIcon(makeUiIcon(playing_ ? UiIcon::Pause : UiIcon::Play, fgPlay, 13));
+    btnNext_->setIcon(makeUiIcon(UiIcon::ChevronRight, fg, 13));
 }
 
 void IslandMiniPlayer::previewStepForTest(int stepIndex, int sliderLocalX) {

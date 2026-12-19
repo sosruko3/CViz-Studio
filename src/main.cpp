@@ -2,6 +2,7 @@
 #include "backend/ThemeManager.hpp"
 #include "backend/TraceController.hpp"
 #include "backend/WorkspaceManager.hpp"
+#include "ui/IconFactory.hpp"
 #include "ui/MainWindow.hpp"
 
 #include <QApplication>
@@ -42,6 +43,7 @@ int main(int argc, char* argv[]) {
     const QString cppMemhook = root + "/resources/tracer/cviz_cpp_memhook.cpp";
     const QString workspaceDir = root + "/workspace";
     const QString templatesDir = root + "/resources/templates";
+    cviz::setUiIconsDir(root + "/resources/icons/ui");
 
     cviz::ThemeManager themeMgr(themesDir, qssTpl);
     cviz::WorkspaceManager workspaceMgr(workspaceDir, templatesDir);

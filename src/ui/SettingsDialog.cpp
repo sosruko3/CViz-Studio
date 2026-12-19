@@ -1,5 +1,7 @@
 #include "ui/SettingsDialog.hpp"
+#include "ui/IconFactory.hpp"
 #include "ui/ShortcutManager.hpp"
+#include "ui/ThemeColor.hpp"
 
 #include <QAbstractItemView>
 #include <QDialogButtonBox>
@@ -184,9 +186,21 @@ SettingsDialog::SettingsDialog(
     rulesTable_->horizontalHeader()->setStretchLastSection(true);
     for (const auto& r : settings_.colorRules) addRuleRow(r);
 
+    QColor btnInk = palette().color(QPalette::ButtonText);
+    for (const auto& t : themes) {
+        if (t.id == QString::fromStdString(settings_.themeId)) {
+            btnInk = themeColor(t, "text1", btnInk);
+            break;
+        }
+    }
+
     auto* ruleBtns = new QHBoxLayout();
-    auto* btnAddRule = new QPushButton("+ Add Rule", tabRules);
+    auto* btnAddRule = new QPushButton("Add Rule", tabRules);
+    btnAddRule->setIcon(makeUiIcon(UiIcon::Plus, btnInk, 13));
+    btnAddRule->setIconSize(QSize(13, 13));
     auto* btnDelRule = new QPushButton("Remove Selected", tabRules);
+    btnDelRule->setIcon(makeUiIcon(UiIcon::Trash, btnInk, 13));
+    btnDelRule->setIconSize(QSize(13, 13));
     ruleBtns->addWidget(btnAddRule);
     ruleBtns->addWidget(btnDelRule);
     ruleBtns->addStretch(1);
@@ -238,8 +252,12 @@ SettingsDialog::SettingsDialog(
     lLay->addWidget(linksTable_, 1);
 
     auto* linkBtns = new QHBoxLayout();
-    auto* btnAddLink = new QPushButton("+ Add Index Link", tabLinks);
+    auto* btnAddLink = new QPushButton("Add Index Link", tabLinks);
+    btnAddLink->setIcon(makeUiIcon(UiIcon::Plus, btnInk, 13));
+    btnAddLink->setIconSize(QSize(13, 13));
     auto* btnDelLink = new QPushButton("Remove Selected", tabLinks);
+    btnDelLink->setIcon(makeUiIcon(UiIcon::Trash, btnInk, 13));
+    btnDelLink->setIconSize(QSize(13, 13));
     linkBtns->addWidget(btnAddLink);
     linkBtns->addWidget(btnDelLink);
     linkBtns->addStretch(1);

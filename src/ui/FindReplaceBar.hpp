@@ -34,10 +34,12 @@ private:
 
     void clearHighlights();
     void updateHighlights(bool selectNearest);
+    void updateIcons();
     void findStep(int delta);
     void replaceCurrentMatch();
     void replaceAllMatches();
 
+    Theme theme_;
     QsciScintilla* editor_ = nullptr;
     int findIndicator_ = -1;
 
@@ -45,6 +47,9 @@ private:
     QLineEdit* findEdit_ = nullptr;
     QLabel* countLbl_ = nullptr;
     QPushButton* btnCase_ = nullptr;
+    QPushButton* btnPrev_ = nullptr;
+    QPushButton* btnNext_ = nullptr;
+    QPushButton* btnClose_ = nullptr;
     QWidget* replaceRow_ = nullptr;
     QLineEdit* replaceEdit_ = nullptr;
 

@@ -2,6 +2,7 @@
 #include "core/AsmParser.hpp"
 #include "core/ColorRules.hpp"
 #include "core/VirtualSceneBuilder.hpp"
+#include "ui/IconFactory.hpp"
 #include "ui/IslandEdgeRenderer.hpp"
 #include "ui/ThemeColor.hpp"
 
@@ -174,16 +175,16 @@ QRectF DsIslandItem::titleBarRect() const {
 QRectF DsIslandItem::closeButtonRect() const {
     if (!unpinnable_) return QRectF();
     const QRectF tb = titleBarRect();
-    return QRectF(tb.right() - 26.0, tb.top() + 8.0, 20.0, 22.0);
+    return QRectF(tb.right() - 32.0, tb.top() + 6.0, 28.0, 26.0);
 }
 
 QRectF DsIslandItem::fitButtonRect() const {
     const QRectF tb = titleBarRect();
     if (!unpinnable_) {
-        return QRectF(tb.right() - 34.0, tb.top() + 8.0, 28.0, 22.0);
+        return QRectF(tb.right() - 32.0, tb.top() + 6.0, 28.0, 26.0);
     }
     const QRectF c = closeButtonRect();
-    return QRectF(c.left() - 32.0, c.top(), 28.0, 22.0);
+    return QRectF(c.left() - 32.0, c.top(), 28.0, 26.0);
 }
 
 QRectF DsIslandItem::contentClipRect() const {
@@ -300,8 +301,8 @@ void DsIslandItem::paint(QPainter* painter, const QStyleOptionGraphicsItem*, QWi
     painter->drawLine(tb.bottomLeft(), tb.bottomRight());
     painter->restore();
 
-    // Mini buttons in title bar (- / Fit / + / ×)
-    auto drawMiniBtn = [&](const QRectF& br, const QString& txt, bool hovered, bool accentActive = false, bool danger = false) {
+    // Mini buttons in title bar (Fit / Close)
+    auto drawMiniBtn = [&](const QRectF& br, UiIcon icon, bool hovered, bool accentActive = false, bool danger = false) {
         QColor fill = themeColor(theme_, "bg3");
         QColor bdr = themeColor(theme_, "borderStrong");
         QColor fg = themeColor(theme_, "text1");
@@ -317,19 +318,17 @@ void DsIslandItem::paint(QPainter* painter, const QStyleOptionGraphicsItem*, QWi
         }
         painter->setPen(QPen(bdr, 1.0));
         painter->setBrush(fill);
-        painter->drawRoundedRect(br, 4.0, 4.0);
-        QFont bf("Inter", 8, QFont::Bold);
-        painter->setFont(bf);
-        painter->setPen(fg);
-        painter->drawText(br, Qt::AlignCenter, txt);
+        painter->drawRoundedRect(br, 5.0, 5.0);
+        const QRectF iconR(br.center().x() - 7.5, br.center().y() - 7.5, 15.0, 15.0);
+        paintUiIcon(painter, icon, iconR, fg);
     };
 
     const QRectF fitR = fitButtonRect();
     const QRectF closeR = closeButtonRect();
 
-    drawMiniBtn(fitR, "Fit", hoverZone_ == HoverZone::BtnFit, autoFitContent_);
+    drawMiniBtn(fitR, UiIcon::Scan, hoverZone_ == HoverZone::BtnFit, autoFitContent_);
     if (unpinnable_) {
-        drawMiniBtn(closeR, "×", hoverZone_ == HoverZone::BtnClose, false, true);
+        drawMiniBtn(closeR, UiIcon::Close, hoverZone_ == HoverZone::BtnClose, false, true);
     }
 
     // Transient status badge (Tracing… / Error) left of embedded strip (or Fit button)

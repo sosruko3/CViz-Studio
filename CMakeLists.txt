@@ -98,7 +98,7 @@ endif()
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 
-find_package(Qt6 REQUIRED COMPONENTS Core Widgets)
+find_package(Qt6 REQUIRED COMPONENTS Core Widgets Svg)
 find_package(QScintillaQt6 REQUIRED)
 
 # Layer 1: Pure C++20 core (zero Qt headers)
@@ -158,6 +158,8 @@ add_library(cviz_ui STATIC
   src/ui/AppSettingsStore.cpp
   src/ui/ShortcutManager.hpp
   src/ui/ShortcutManager.cpp
+  src/ui/IconFactory.hpp
+  src/ui/IconFactory.cpp
   src/ui/CodeHeaderBar.hpp
   src/ui/CodeHeaderBar.cpp
   src/ui/IslandActionStrip.hpp
@@ -207,7 +209,7 @@ add_library(cviz_ui STATIC
   src/ui/NewFileDialog.cpp
 )
 target_include_directories(cviz_ui PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
-target_link_libraries(cviz_ui PUBLIC cviz_backend Qt6::Widgets QScintilla::Qt6 PRIVATE cviz_build_options)
+target_link_libraries(cviz_ui PUBLIC cviz_backend Qt6::Widgets QScintilla::Qt6 PRIVATE Qt6::Svg cviz_build_options)
 
 add_executable(cviz-studio
   src/main.cpp

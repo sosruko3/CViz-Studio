@@ -1,4 +1,5 @@
 #include "ui/FindReplaceBar.hpp"
+#include "ui/IconFactory.hpp"
 #include "ui/ThemeColor.hpp"
 
 #include <QHBoxLayout>
@@ -21,10 +22,11 @@ FindReplaceBar::FindReplaceBar(QsciScintilla* editor, QWidget* parent)
     row1->setContentsMargins(0, 0, 0, 0);
     row1->setSpacing(4);
 
-    toggleReplaceBtn_ = new QPushButton("▸", this);
+    toggleReplaceBtn_ = new QPushButton(this);
     toggleReplaceBtn_->setObjectName("IconToolButton");
     toggleReplaceBtn_->setCheckable(true);
     toggleReplaceBtn_->setFixedSize(22, 24);
+    toggleReplaceBtn_->setIconSize(QSize(12, 12));
     toggleReplaceBtn_->setToolTip("Toggle Replace (Ctrl+Shift+H)");
 
     findEdit_ = new QLineEdit(this);
@@ -42,28 +44,31 @@ FindReplaceBar::FindReplaceBar(QsciScintilla* editor, QWidget* parent)
     btnCase_->setFixedSize(26, 24);
     btnCase_->setToolTip("Match Case");
 
-    auto* btnPrev = new QPushButton("↑", this);
-    btnPrev->setObjectName("IconToolButton");
-    btnPrev->setFixedSize(24, 24);
-    btnPrev->setToolTip("Previous match (Shift+Enter)");
+    btnPrev_ = new QPushButton(this);
+    btnPrev_->setObjectName("IconToolButton");
+    btnPrev_->setFixedSize(24, 24);
+    btnPrev_->setIconSize(QSize(13, 13));
+    btnPrev_->setToolTip("Previous match (Shift+Enter)");
 
-    auto* btnNext = new QPushButton("↓", this);
-    btnNext->setObjectName("IconToolButton");
-    btnNext->setFixedSize(24, 24);
-    btnNext->setToolTip("Next match (Enter)");
+    btnNext_ = new QPushButton(this);
+    btnNext_->setObjectName("IconToolButton");
+    btnNext_->setFixedSize(24, 24);
+    btnNext_->setIconSize(QSize(13, 13));
+    btnNext_->setToolTip("Next match (Enter)");
 
-    auto* btnClose = new QPushButton("×", this);
-    btnClose->setObjectName("IconToolButton");
-    btnClose->setFixedSize(24, 24);
-    btnClose->setToolTip("Close (Esc)");
+    btnClose_ = new QPushButton(this);
+    btnClose_->setObjectName("IconToolButton");
+    btnClose_->setFixedSize(24, 24);
+    btnClose_->setIconSize(QSize(13, 13));
+    btnClose_->setToolTip("Close (Esc)");
 
     row1->addWidget(toggleReplaceBtn_);
     row1->addWidget(findEdit_, 1);
     row1->addWidget(countLbl_);
     row1->addWidget(btnCase_);
-    row1->addWidget(btnPrev);
-    row1->addWidget(btnNext);
-    row1->addWidget(btnClose);
+    row1->addWidget(btnPrev_);
+    row1->addWidget(btnNext_);
+    row1->addWidget(btnClose_);
     lay->addLayout(row1);
 
     // Row 2: Replace
@@ -94,8 +99,8 @@ FindReplaceBar::FindReplaceBar(QsciScintilla* editor, QWidget* parent)
     }
 
     connect(toggleReplaceBtn_, &QPushButton::toggled, this, [this](bool show) {
-        toggleReplaceBtn_->setText(show ? "▾" : "▸");
         replaceRow_->setVisible(show);
+        updateIcons();
     });
     connect(findEdit_, &QLineEdit::textChanged, this, [this](const QString&) {
         updateHighlights(true);
@@ -107,15 +112,28 @@ FindReplaceBar::FindReplaceBar(QsciScintilla* editor, QWidget* parent)
     connect(scEsc, &QShortcut::activated, this, &FindReplaceBar::closeBar);
 
     connect(btnCase_, &QPushButton::toggled, this, [this](bool) { updateHighlights(true); });
-    connect(btnPrev, &QPushButton::clicked, this, [this]() { findStep(-1); });
-    connect(btnNext, &QPushButton::clicked, this, [this]() { findStep(+1); });
-    connect(btnClose, &QPushButton::clicked, this, &FindReplaceBar::closeBar);
+    connect(btnPrev_, &QPushButton::clicked, this, [this]() { findStep(-1); });
+    connect(btnNext_, &QPushButton::clicked, this, [this]() { findStep(+1); });
+    connect(btnClose_, &QPushButton::clicked, this, &FindReplaceBar::closeBar);
     connect(btnRepOne, &QPushButton::clicked, this, &FindReplaceBar::replaceCurrentMatch);
     connect(btnRepAll, &QPushButton::clicked, this, &FindReplaceBar::replaceAllMatches);
     connect(replaceEdit_, &QLineEdit::returnPressed, this, &FindReplaceBar::replaceCurrentMatch);
+
+    updateIcons();
+}
+
+void FindReplaceBar::updateIcons() {
+    const QColor fg = themeColor(theme_, "text1", QColor("#cbd5e1"));
+    toggleReplaceBtn_->setIcon(makeUiIcon(
+        toggleReplaceBtn_->isChecked() ? UiIcon::ChevronDown : UiIcon::ChevronRight, fg, 12));
+    btnPrev_->setIcon(makeUiIcon(UiIcon::ArrowUp, fg, 13));
+    btnNext_->setIcon(makeUiIcon(UiIcon::ArrowDown, fg, 13));
+    btnClose_->setIcon(makeUiIcon(UiIcon::Close, fg, 13));
 }
 
 void FindReplaceBar::applyTheme(const Theme& theme) {
+    theme_ = theme;
+    updateIcons();
     if (!editor_ || findIndicator_ < 0) return;
     QColor hi = themeColor(theme, "amber", QColor("#fbbf24"));
     QColor fill = hi;

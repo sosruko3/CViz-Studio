@@ -39,6 +39,7 @@ private:
     void setupUi();
     void resizeEvent(QResizeEvent* event) override;
     void updateConsoleToggleLabel(int outLines);
+    void updateIcons();
     void syncConsoleSplitHeight(bool expanded);
 
     Theme theme_;

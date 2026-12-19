@@ -49,6 +49,7 @@ public:
 
 private:
     void setupUi();
+    void updateTableIcon();
     void renderSelected();
 
     Theme theme_;
@@ -56,6 +57,7 @@ private:
 
     QComboBox* structCombo_ = nullptr;
     QLabel* summaryLbl_ = nullptr;
+    QLabel* optIconLbl_ = nullptr;
     QLabel* optStatusLbl_ = nullptr;
     QPushButton* btnTable_ = nullptr;
     StructByteGridWidget* gridWidget_ = nullptr;

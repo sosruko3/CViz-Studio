@@ -53,6 +53,7 @@ protected:
 
 private:
     static QString formatSpeedText(double spd);
+    void updateIcons();
     void updateHoverPill(int stepIndex, int sliderLocalX);
     void hideHoverPill();
 
@@ -65,6 +66,7 @@ private:
     QPointer<QLabel> hoverPill_;
     TimelineAnalysis timeline_;
     Theme theme_;
+    bool playing_ = false;
     double speed_ = 1.0;
 };
 

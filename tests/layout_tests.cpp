@@ -7,6 +7,7 @@
 #include "ui/CodeHeaderBar.hpp"
 #include "ui/ConsoleVarsDock.hpp"
 #include "ui/DsIslandItem.hpp"
+#include "ui/IconFactory.hpp"
 #include "ui/IslandActionStrip.hpp"
 #include "ui/IslandMiniPlayer.hpp"
 #include "ui/RegistersDock.hpp"
@@ -27,6 +28,7 @@
 #include <QNativeGestureEvent>
 #include <QPointingDevice>
 #include <QScrollBar>
+#include <QTemporaryDir>
 #include <QTimer>
 #include <QWheelEvent>
 #include <cmath>
@@ -1150,10 +1152,142 @@ void testSpatialIslandCreationPreview() {
     h.view->endIslandCreationPreview(true, false);
 }
 
+void testSvgIconFactory() {
+    QTemporaryDir tmp;
+    CHECK(tmp.isValid());
+
+    // Minimal Lucide-style SVG using currentColor
+    const QByteArray plusSvg =
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" "
+        "fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\">"
+        "<path d=\"M5 12h14\"/><path d=\"M12 5v14\"/></svg>";
+    QFile f(tmp.filePath("plus.svg"));
+    CHECK(f.open(QIODevice::WriteOnly));
+    f.write(plusSvg);
+    f.close();
+
+    setUiIconsDir(tmp.path());
+
+    // 1) Reactive RGB tinting from currentColor
+    const QColor green("#22c55e");
+    const QPixmap pm = makeUiIconPixmap(UiIcon::Plus, green, 16);
+    CHECK(!pm.isNull() && pm.devicePixelRatio() >= 2.0);
+    const QImage img = pm.toImage().convertToFormat(QImage::Format_ARGB32);
+    int tintedPixels = 0;
+    for (int y = 0; y < img.height(); ++y) {
+        for (int x = 0; x < img.width(); ++x) {
+            const QColor px = img.pixelColor(x, y);
+            if (px.alpha() > 200) {
+                CHECK(std::abs(px.red() - green.red()) <= 8);
+                CHECK(std::abs(px.green() - green.green()) <= 8);
+                CHECK(std::abs(px.blue() - green.blue()) <= 8);
+                ++tintedPixels;
+            }
+        }
+    }
+    CHECK(tintedPixels > 10);
+
+    // 2) Partial alpha applied cleanly via QPainter opacity
+    QColor semi("#38bdf8");
+    semi.setAlpha(128);
+    const QImage semiImg = makeUiIconPixmap(UiIcon::Plus, semi, 16).toImage().convertToFormat(QImage::Format_ARGB32);
+    int maxAlpha = 0;
+    for (int y = 0; y < semiImg.height(); ++y) {
+        for (int x = 0; x < semiImg.width(); ++x) {
+            maxAlpha = std::max(maxAlpha, semiImg.pixelColor(x, y).alpha());
+        }
+    }
+    CHECK(maxAlpha >= 100 && maxAlpha <= 145);
+
+    // 3) Direct vector paintUiIcon() onto a QImage
+    QImage canvas(32, 32, QImage::Format_ARGB32_Premultiplied);
+    canvas.fill(Qt::transparent);
+    {
+        QPainter p(&canvas);
+        CHECK(paintUiIcon(&p, UiIcon::Plus, QRectF(4, 4, 24, 24), QColor("#f59e0b")));
+    }
+    int painted = 0;
+    for (int y = 0; y < canvas.height(); ++y) {
+        for (int x = 0; x < canvas.width(); ++x) {
+            if (canvas.pixelColor(x, y).alpha() > 150) ++painted;
+        }
+    }
+    CHECK(painted > 10);
+
+    // 4) Missing SVG gracefully falls back to QPainter glyph
+    const QPixmap fb = makeUiIconPixmap(UiIcon::Settings, QColor("#e2e8f0"), 16);
+    CHECK(!fb.isNull());
+    CHECK(makeUiIconPixmapByName("does_not_exist", QColor("#e2e8f0"), 16).isNull());
+
+    // Restore default project icons directory and verify all 24 Lucide SVGs + LICENSE load cleanly
+    const QString iconsDir = QStringLiteral(CVIZ_SOURCE_DIR) + "/resources/icons/ui";
+    setUiIconsDir(iconsDir);
+    CHECK(QFileInfo::exists(iconsDir + "/LICENSE"));
+
+    const std::array<UiIcon, 24> allIcons = {
+        UiIcon::Plus, UiIcon::Play, UiIcon::Stop, UiIcon::Pause,
+        UiIcon::Minimap, UiIcon::World, UiIcon::ViewEye, UiIcon::Fullscreen,
+        UiIcon::FullscreenExit, UiIcon::Settings, UiIcon::ChevronLeft, UiIcon::ChevronRight,
+        UiIcon::ChevronUp, UiIcon::ChevronDown, UiIcon::ArrowUp, UiIcon::ArrowDown,
+        UiIcon::Close, UiIcon::GripVertical, UiIcon::Zap, UiIcon::Check,
+        UiIcon::CornerUpLeft, UiIcon::Copy, UiIcon::Trash, UiIcon::Scan,
+    };
+    for (UiIcon ic : allIcons) {
+        const QPixmap rendered = makeUiIconPixmapByName(uiIconName(ic), QColor("#cbd5e1"), 15);
+        CHECK(!rendered.isNull());
+    }
+
+    // 5) Playback speed cycles 1x -> 2x -> 4x -> 1x (no 0.5x)
+    IslandMiniPlayer mp;
+    std::vector<double> speeds;
+    QObject::connect(&mp, &IslandMiniPlayer::speedChanged, [&](double s) { speeds.push_back(s); });
+    mp.updatePlayback(0, 10, false, 1.0);
+    mp.cycleSpeed();
+    mp.cycleSpeed();
+    mp.cycleSpeed();
+    CHECK((speeds == std::vector<double>{2.0, 4.0, 1.0}));
+
+    // 6) Clicking/toggling Minimap button immediately re-tints icon between text1 and onAccentStrong
+    Theme brightAccentDark;
+    brightAccentDark.isDark = true;
+    brightAccentDark.colors["text1"] = "#ebdbb2";
+    brightAccentDark.colors["accentStrong"] = "#fabd2f";
+    brightAccentDark.colors["onAccentStrong"] = "#1d2021";
+    IslandActionStrip strip;
+    strip.applyTheme(brightAccentDark);
+    auto* mapBtn = strip.minimapButton();
+    CHECK(mapBtn != nullptr);
+
+    auto avgOpaqueLuminance = [](const QIcon& icon) {
+        const QImage im = icon.pixmap(15, 15).toImage().convertToFormat(QImage::Format_ARGB32);
+        double sum = 0.0;
+        int cnt = 0;
+        for (int y = 0; y < im.height(); ++y) {
+            for (int x = 0; x < im.width(); ++x) {
+                const QColor px = im.pixelColor(x, y);
+                if (px.alpha() > 160) {
+                    sum += 0.299 * px.red() + 0.587 * px.green() + 0.114 * px.blue();
+                    ++cnt;
+                }
+            }
+        }
+        return cnt > 0 ? (sum / cnt) : -1.0;
+    };
+
+    mapBtn->setChecked(false);
+    const double uncheckedLum = avgOpaqueLuminance(mapBtn->icon());
+    mapBtn->click(); // toggles to true via user click path
+    CHECK(mapBtn->isChecked());
+    const double checkedLum = avgOpaqueLuminance(mapBtn->icon());
+    CHECK(uncheckedLum > 160.0); // light text1 when unchecked
+    CHECK(checkedLum >= 0.0 && checkedLum < 80.0); // dark onAccentStrong when checked
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
     QApplication app(argc, argv);
+    setUiIconsDir(QStringLiteral(CVIZ_SOURCE_DIR) + "/resources/icons/ui");
     testDefaultAndAllBottomFit();
     testMaxHorizontalFillAcrossLayouts();
     testSplitDividerTradingAndCodeAutoHeight();
@@ -1169,6 +1303,7 @@ int main(int argc, char** argv) {
     testExternalStarterTemplates();
     testMacroTimelineMiniPlayer();
     testSpatialIslandCreationPreview();
+    testSvgIconFactory();
     std::printf("All layout_tests passed!\n");
     return 0;
 }

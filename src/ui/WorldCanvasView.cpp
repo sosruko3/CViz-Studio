@@ -1,5 +1,6 @@
 #include "ui/WorldCanvasView.hpp"
 #include "core/IslandPlacementEngine.hpp"
+#include "ui/IconFactory.hpp"
 #include "ui/ThemeColor.hpp"
 
 #include <QInputDevice>
@@ -65,6 +66,8 @@ WorldCanvasView::WorldCanvasView(QWidget* parent)
 
     backToContentBtn_ = new QPushButton(viewport());
     backToContentBtn_->setObjectName("BackToContentPill");
+    backToContentBtn_->setIconSize(QSize(13, 13));
+    backToContentBtn_->setIcon(makeUiIcon(UiIcon::CornerUpLeft, themeColor(theme_, "text0", QColor("#f8fafc")), 13));
     backToContentBtn_->setCursor(Qt::PointingHandCursor);
     backToContentBtn_->hide();
     connect(backToContentBtn_, &QPushButton::clicked, this, [this]() {
@@ -319,7 +322,7 @@ void WorldCanvasView::updateVoidPillAndMinimap() {
             if (!target) target = nearest;
 
             voidReturnTargetId_ = target->islandId();
-            backToContentBtn_->setText(QString("↩ Back to %1").arg(target->title()));
+            backToContentBtn_->setText(QString("Back to %1").arg(target->title()));
             backToContentBtn_->adjustSize();
             const int bx = std::max(12, (vp.width() - backToContentBtn_->width()) / 2);
             const int by = std::max(12, vp.height() - backToContentBtn_->height() - 22);
@@ -485,6 +488,9 @@ void WorldCanvasView::setTheme(const Theme& theme) {
     }
     if (minimap_) {
         minimap_->setTheme(theme);
+    }
+    if (backToContentBtn_) {
+        backToContentBtn_->setIcon(makeUiIcon(UiIcon::CornerUpLeft, themeColor(theme, "text0", QColor("#f8fafc")), 13));
     }
     viewport()->update();
 }
