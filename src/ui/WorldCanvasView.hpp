@@ -94,6 +94,7 @@ signals:
     void worldGeometryChanged();
     void emptyCanvasClicked();
     void zoomedOutUnfocusRequested();
+    void zoomedInFocusRequested(const QString& islandId);
     void minimapIslandActivated(const QString& islandId);
     void backToContentRequested(const QString& islandId);
     void nodeClicked(const QString& islandId, const QString& nodeAddr, const QString& structName);
@@ -155,6 +156,7 @@ private:
     CanvasScrollMode scrollMode_ = CanvasScrollMode::Auto;
 
     QTimer resizeDebounce_;
+    QElapsedTimer zoomFocusCooldownTimer_;
     SmoothAnimator camAnim_{this};
     qreal camStartScale_ = 1.0;
     qreal camTargetScale_ = 1.0;

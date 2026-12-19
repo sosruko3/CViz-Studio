@@ -897,6 +897,10 @@ void WorldCanvasView::panViewportBy(const QPointF& logicalDelta) {
 }
 
 void WorldCanvasView::applyCursorZoom(const QPointF& cursorViewPos, qreal factor) {
+    if (zoomFocusCooldownTimer_.isValid() && zoomFocusCooldownTimer_.elapsed() < 280) {
+        return;
+    }
+
     if (!activeIslandId_.isEmpty()) {
         if (DsIslandItem* activeIsl = islands_.value(activeIslandId_, nullptr)) {
             const QPointF scenePos = mapToScene(cursorViewPos.toPoint());
@@ -926,9 +930,40 @@ void WorldCanvasView::applyCursorZoom(const QPointF& cursorViewPos, qreal factor
     // Auto-unfocus into World Explore mode (hides wings & opens Minimap) when zooming out past 0.50x
     if (factor < 1.0 && !activeIslandId_.isEmpty() && nextScale < 0.50) {
         emit zoomedOutUnfocusRequested();
-    } else {
-        repositionOverlays();
+        return;
     }
+
+    // Auto-focus when zooming into an island in World Explore mode (mirrors auto-unfocus with hysteresis)
+    if (factor > 1.0 && activeIslandId_.isEmpty() && !ghostIsland_) {
+        DsIslandItem* hitIsland = nullptr;
+        for (auto* item : islands_) {
+            if (!item || !item->frameRectScene().contains(sceneBefore)) continue;
+            if (!hitIsland || item->zValue() > hitIsland->zValue()) {
+                hitIsland = item;
+            }
+        }
+        if (hitIsland) {
+            const QRectF frameScene = hitIsland->frameRectScene();
+            const QSize vpSize = viewport()->size();
+            const qreal pxW = frameScene.width() * nextScale;
+            const qreal pxH = frameScene.height() * nextScale;
+            const bool scaleHit = (nextScale >= 0.90);
+            const bool coverageHit =
+                (nextScale >= 0.65) &&
+                vpSize.width() > 0 && vpSize.height() > 0 &&
+                (pxW >= vpSize.width() * 0.55 || pxH >= vpSize.height() * 0.55);
+            if (scaleHit || coverageHit) {
+                zoomFocusCooldownTimer_.start();
+                emit zoomedInFocusRequested(hitIsland->islandId());
+                if (activeIslandId_.isEmpty()) {
+                    repositionOverlays();
+                }
+                return;
+            }
+        }
+    }
+
+    repositionOverlays();
 }
 
 namespace {

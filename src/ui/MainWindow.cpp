@@ -149,6 +149,10 @@ void MainWindow::setupUi() {
         }
     });
     connect(canvas_, &WorldCanvasView::zoomedOutUnfocusRequested, this, &MainWindow::unfocusActiveIsland);
+    connect(canvas_, &WorldCanvasView::zoomedInFocusRequested, this, [this](const QString& iid) {
+        onIslandSelected(iid);
+        canvas_->fitActiveIsland(true);
+    });
     connect(canvas_, &WorldCanvasView::minimapIslandActivated, this, [this](const QString& iid) {
         onIslandSelected(iid);
         canvas_->fitActiveIsland(true);

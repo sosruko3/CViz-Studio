@@ -1328,6 +1328,113 @@ void testSvgIconFactory() {
     CHECK(checkedLum >= 0.0 && checkedLum < 80.0); // dark onAccentStrong when checked
 }
 
+void testZoomInAutoFocusIsland() {
+    TestHarness h(1440, 900);
+    h.settle();
+
+    QPointingDevice mouse("Test Mouse", 97, QInputDevice::DeviceType::Mouse,
+                          QPointingDevice::PointerType::Generic,
+                          QInputDevice::Capability::Position | QInputDevice::Capability::Scroll,
+                          1, 0);
+
+    QStringList focusedIds;
+    QObject::connect(h.view, &WorldCanvasView::zoomedInFocusRequested, h.view,
+                     [&focusedIds, &h](const QString& iid) {
+                         focusedIds.push_back(iid);
+                         h.view->setActiveIsland(iid);
+                         h.view->fitActiveIsland(false);
+                     });
+
+    auto sendWheelZoomIn = [&](const QPointF& viewPt) {
+        QWheelEvent ev(viewPt, h.view->viewport()->mapToGlobal(viewPt.toPoint()),
+                       QPoint(), QPoint(0, 120), Qt::NoButton, Qt::NoModifier,
+                       Qt::NoScrollPhase, false, Qt::MouseEventNotSynthesized, &mouse);
+        QApplication::sendEvent(h.view->viewport(), &ev);
+        CHECK(ev.isAccepted());
+    };
+
+    // 1) Zooming in over empty canvas past 0.90x in World Explore mode must NOT auto-focus
+    h.view->setActiveIsland("");
+    h.isl->setPos(0, 0);
+    h.isl->setFrameSize(QSizeF(580, 400), true);
+    h.view->setCameraRect(QRectF(-2000, -1200, 3600, 2250)); // ~0.40x
+    h.settle(4);
+    const QPointF emptyPt(20.0, 20.0);
+    for (int i = 0; i < 12; ++i) {
+        sendWheelZoomIn(emptyPt);
+    }
+    CHECK(h.view->transform().m11() >= 0.95);
+    CHECK(focusedIds.isEmpty());
+    CHECK(h.view->activeIslandId().isEmpty());
+
+    // 2) Zooming in over a default (580x400) island triggers auto-focus once crossing 0.90x,
+    //    and immediate leftover ticks during cooldown do not overshoot into interior zoom.
+    h.view->setCameraRect(QRectF(-1500, -900, 3600, 2250)); // ~0.40x centered near island
+    h.settle(4);
+    const QPointF islCenterView = h.view->mapFromScene(h.isl->frameRectScene().center());
+    for (int i = 0; i < 12 && focusedIds.isEmpty(); ++i) {
+        sendWheelZoomIn(islCenterView);
+    }
+    CHECK(focusedIds.size() == 1);
+    CHECK(focusedIds.first() == "island-1");
+    CHECK(h.view->activeIslandId() == "island-1");
+
+    const qreal contentZoomRightAfterFocus = h.isl->contentZoom();
+    const QPointF insideActiveView = h.view->mapFromScene(h.isl->frameRectScene().center());
+    sendWheelZoomIn(insideActiveView);
+    sendWheelZoomIn(insideActiveView);
+    CHECK(std::abs(h.isl->contentZoom() - contentZoomRightAfterFocus) < 1e-6);
+
+    // 3) Large island (1200x800 on 1440x900) triggers via >=55% viewport coverage before 0.90x
+    TestHarness hLarge(1440, 900);
+    hLarge.settle();
+    QStringList largeFocused;
+    qreal scaleAtTrigger = 0.0;
+    QObject::connect(hLarge.view, &WorldCanvasView::zoomedInFocusRequested, hLarge.view,
+                     [&largeFocused, &scaleAtTrigger, &hLarge](const QString& iid) {
+                         largeFocused.push_back(iid);
+                         scaleAtTrigger = hLarge.view->transform().m11();
+                         hLarge.view->setActiveIsland(iid);
+                     });
+    hLarge.view->setActiveIsland("");
+    hLarge.isl->setPos(0, 0);
+    hLarge.isl->setFrameSize(QSizeF(1200, 800), true);
+    hLarge.view->setCameraRect(QRectF(-1200, -725, 3600, 2250)); // ~0.40x
+    hLarge.settle(4);
+    const QPointF largeCenterView = hLarge.view->mapFromScene(hLarge.isl->frameRectScene().center());
+    for (int i = 0; i < 10 && largeFocused.isEmpty(); ++i) {
+        QWheelEvent ev(largeCenterView, hLarge.view->viewport()->mapToGlobal(largeCenterView.toPoint()),
+                       QPoint(), QPoint(0, 120), Qt::NoButton, Qt::NoModifier,
+                       Qt::NoScrollPhase, false, Qt::MouseEventNotSynthesized, &mouse);
+        QApplication::sendEvent(hLarge.view->viewport(), &ev);
+    }
+    CHECK(largeFocused.size() == 1);
+    CHECK(scaleAtTrigger >= 0.65 && scaleAtTrigger < 0.90);
+
+    // 4) Island creation preview suppresses zoom-in auto-focus
+    TestHarness hCreate(1440, 900);
+    hCreate.settle();
+    int createFocusCount = 0;
+    QObject::connect(hCreate.view, &WorldCanvasView::zoomedInFocusRequested, hCreate.view,
+                     [&createFocusCount](const QString&) { ++createFocusCount; });
+    hCreate.view->setActiveIsland("");
+    hCreate.isl->setPos(0, 0);
+    hCreate.isl->setFrameSize(QSizeF(580, 400), true);
+    hCreate.view->beginIslandCreationPreview("sketch.c", "Blank C", false);
+    hCreate.view->setCameraRect(QRectF(-1500, -900, 3600, 2250));
+    hCreate.settle(4);
+    const QPointF createIslPt = hCreate.view->mapFromScene(hCreate.isl->frameRectScene().center());
+    for (int i = 0; i < 12; ++i) {
+        QWheelEvent ev(createIslPt, hCreate.view->viewport()->mapToGlobal(createIslPt.toPoint()),
+                       QPoint(), QPoint(0, 120), Qt::NoButton, Qt::NoModifier,
+                       Qt::NoScrollPhase, false, Qt::MouseEventNotSynthesized, &mouse);
+        QApplication::sendEvent(hCreate.view->viewport(), &ev);
+    }
+    CHECK(hCreate.view->transform().m11() >= 0.95);
+    CHECK(createFocusCount == 0);
+    hCreate.view->endIslandCreationPreview(false, false);
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -1349,6 +1456,7 @@ int main(int argc, char** argv) {
     testMacroTimelineMiniPlayer();
     testSpatialIslandCreationPreview();
     testSvgIconFactory();
+    testZoomInAutoFocusIsland();
     std::printf("All layout_tests passed!\n");
     return 0;
 }
