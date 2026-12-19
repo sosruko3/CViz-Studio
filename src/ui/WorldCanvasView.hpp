@@ -29,6 +29,8 @@ public:
     void setTheme(const Theme& theme);
     void setInputSensitivity(double multiplier);
     double inputSensitivity() const { return inputSensitivity_; }
+    void setScrollMode(CanvasScrollMode mode);
+    CanvasScrollMode scrollMode() const { return scrollMode_; }
     void setIslandOpacityPercent(int percent);
     int islandOpacityPercent() const { return islandOpacityPercent_; }
 
@@ -150,6 +152,7 @@ private:
     QPoint panStartScroll_;
     QPointF panRemainder_;
     double inputSensitivity_ = 1.0;
+    CanvasScrollMode scrollMode_ = CanvasScrollMode::Auto;
 
     QTimer resizeDebounce_;
     SmoothAnimator camAnim_{this};

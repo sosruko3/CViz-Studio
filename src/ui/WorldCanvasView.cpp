@@ -857,6 +857,10 @@ void WorldCanvasView::setInputSensitivity(double multiplier) {
     inputSensitivity_ = std::clamp(multiplier, 0.5, 2.0);
 }
 
+void WorldCanvasView::setScrollMode(CanvasScrollMode mode) {
+    scrollMode_ = mode;
+}
+
 bool WorldCanvasView::viewportEvent(QEvent* event) {
     if (event->type() == QEvent::NativeGesture) {
         auto* ng = static_cast<QNativeGestureEvent*>(event);
@@ -927,6 +931,32 @@ void WorldCanvasView::applyCursorZoom(const QPointF& cursorViewPos, qreal factor
     }
 }
 
+namespace {
+
+enum class ScrollIntent {
+    Pan2D,
+    Zoom,
+};
+
+ScrollIntent classifyWheelIntent(
+    CanvasScrollMode mode,
+    Qt::MouseEventSource source,
+    Qt::ScrollPhase phase,
+    bool ctrlPressed
+) {
+    if (ctrlPressed) return ScrollIntent::Zoom;
+    if (mode == CanvasScrollMode::MouseZoom) return ScrollIntent::Zoom;
+    if (mode == CanvasScrollMode::TrackpadPan) return ScrollIntent::Pan2D;
+    // Auto: Wayland (Qt 6.11 & 6.12 LTS) + macOS set MouseEventSynthesizedBySystem and/or
+    // ScrollPhase != NoScrollPhase exclusively for trackpad/continuous gestures.
+    // Never check hasPixelDelta() here—Qt 6.12 Wayland populates pixelDelta for physical mice too.
+    const bool isTrackpadGesture =
+        (source == Qt::MouseEventSynthesizedBySystem) || (phase != Qt::NoScrollPhase);
+    return isTrackpadGesture ? ScrollIntent::Pan2D : ScrollIntent::Zoom;
+}
+
+} // namespace
+
 void WorldCanvasView::wheelEvent(QWheelEvent* event) {
     const Qt::ScrollPhase phase = event->phase();
     if (phase == Qt::ScrollBegin || phase == Qt::ScrollEnd) {
@@ -938,15 +968,9 @@ void WorldCanvasView::wheelEvent(QWheelEvent* event) {
     }
 
     const bool isZoomModifier = (event->modifiers() & Qt::ControlModifier) != 0;
-    // Note: Do NOT check event->device()->type() == TouchPad here. On Wayland (qt6-wayland),
-    // the seat's primaryPointingDevice is registered as DeviceType::TouchPad whenever
-    // zwp_pointer_gestures_v1 is present, so physical mice also carry DeviceType::TouchPad.
-    // Instead, Qt6 distinguishes real mice from trackpads via pixelDelta, source, and phase.
-    const bool isTouchpad = event->hasPixelDelta()
-                         || event->source() == Qt::MouseEventSynthesizedBySystem
-                         || phase != Qt::NoScrollPhase;
+    const ScrollIntent intent = classifyWheelIntent(scrollMode_, event->source(), phase, isZoomModifier);
 
-    if (isTouchpad && !isZoomModifier) {
+    if (intent == ScrollIntent::Pan2D) {
         QPointF panDelta = event->hasPixelDelta()
             ? QPointF(event->pixelDelta())
             : QPointF(event->angleDelta()) * 0.5;

@@ -122,6 +122,15 @@ SettingsDialog::SettingsDialog(
         emit islandOpacityPreview(val);
     });
 
+    scrollModeCombo_ = new QComboBox(grpGlobal);
+    scrollModeCombo_->addItem("Auto (Mouse = Zoom, Trackpad = Pan)", static_cast<int>(CanvasScrollMode::Auto));
+    scrollModeCombo_->addItem("Mouse (Scroll = Zoom, Drag = Pan)", static_cast<int>(CanvasScrollMode::MouseZoom));
+    scrollModeCombo_->addItem("Trackpad (Scroll = Pan, Pinch / Ctrl+Scroll = Zoom)", static_cast<int>(CanvasScrollMode::TrackpadPan));
+    if (const int smIdx = scrollModeCombo_->findData(static_cast<int>(settings_.scrollMode)); smIdx >= 0) {
+        scrollModeCombo_->setCurrentIndex(smIdx);
+    }
+    gForm->addRow("Canvas Scroll Mode:", scrollModeCombo_);
+
     auto* sensRow = new QHBoxLayout();
     sensitivitySlider_ = new QSlider(Qt::Horizontal, grpGlobal);
     sensitivitySlider_->setRange(50, 200);
@@ -442,6 +451,7 @@ AppSettings SettingsDialog::resultSettings() const {
     out.showPointerTags = chkTags_->isChecked();
     out.showAllFields = chkAllFields_->isChecked();
     out.showCostPills = chkCostPills_->isChecked();
+    out.scrollMode = static_cast<CanvasScrollMode>(scrollModeCombo_->currentData().toInt());
     out.inputSensitivity = std::clamp(sensitivitySlider_->value() / 100.0, 0.5, 2.0);
 
     out.hiddenEdges.clear();

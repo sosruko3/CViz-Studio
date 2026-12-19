@@ -29,6 +29,12 @@ enum class LayoutMode {
     MultiArray,
 };
 
+enum class CanvasScrollMode {
+    Auto = 0,
+    MouseZoom = 1,
+    TrackpadPan = 2,
+};
+
 struct ColorRule {
     std::string field;
     std::string op = "=="; // "==", "!=", ">", "<", ">=", "<=", "contains"
@@ -77,6 +83,7 @@ struct AppSettings {
     int maxNodes = 80;
     double playbackSpeed = 1.0;
     double inputSensitivity = 1.0;
+    CanvasScrollMode scrollMode = CanvasScrollMode::Auto;
     bool showCostPills = true;
     bool showVarAddresses = false;
 

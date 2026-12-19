@@ -22,6 +22,8 @@ AppSettings AppSettingsStore::load() {
     s.maxNodes = qs.value("app/maxNodes", 80).toInt();
     s.playbackSpeed = std::clamp(qs.value("app/playbackSpeed", 1.0).toDouble(), 1.0, 4.0);
     s.inputSensitivity = std::clamp(qs.value("app/inputSensitivity", 1.0).toDouble(), 0.5, 2.0);
+    const int rawScrollMode = qs.value("app/scrollMode", 0).toInt();
+    s.scrollMode = static_cast<CanvasScrollMode>(std::clamp(rawScrollMode, 0, 2));
     s.showCostPills = qs.value("app/showCostPills", true).toBool();
     s.showVarAddresses = qs.value("app/showVarAddresses", false).toBool();
     return s;
@@ -41,6 +43,7 @@ void AppSettingsStore::save(const AppSettings& s) {
     qs.setValue("app/maxNodes", s.maxNodes);
     qs.setValue("app/playbackSpeed", s.playbackSpeed);
     qs.setValue("app/inputSensitivity", s.inputSensitivity);
+    qs.setValue("app/scrollMode", static_cast<int>(s.scrollMode));
     qs.setValue("app/showCostPills", s.showCostPills);
     qs.setValue("app/showVarAddresses", s.showVarAddresses);
 }

@@ -110,6 +110,7 @@ void MainWindow::setupUi() {
     canvas_ = new WorldCanvasView(this);
     canvas_->setIslandOpacityPercent(worldVisualSettings_.islandOpacityPercent);
     canvas_->setInputSensitivity(settings_.inputSensitivity);
+    canvas_->setScrollMode(settings_.scrollMode);
     canvas_->setMinimapEnabled(worldVisualSettings_.showMinimap);
     setCentralWidget(canvas_);
 
@@ -972,6 +973,7 @@ void MainWindow::onOpenSettings() {
     AppSettingsStore::saveWorldVisualSettings(worldVisualSettings_);
     canvas_->setIslandOpacityPercent(worldVisualSettings_.islandOpacityPercent);
     canvas_->setInputSensitivity(settings_.inputSensitivity);
+    canvas_->setScrollMode(settings_.scrollMode);
     if (auto* isl = activeIsland()) {
         isl->settings = settings_.toIslandSettings(nextStd);
     }

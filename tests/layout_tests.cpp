@@ -765,6 +765,51 @@ void testTouchpadPanPinchAndMouseWheel() {
     }
     CHECK(std::abs(h.view->transform().m11() - wlHiRes0 * std::pow(1.12, -15.0 / 120.0)) < 0.005);
 
+    // 6d) Qt 6.12 LTS Wayland physical mouse wheel: non-zero pixelDelta=(-15), angleDelta=(-120),
+    //     NoScrollPhase, MouseEventNotSynthesized, TouchPad seat device. Must ZOOM, not Y-pan!
+    const qreal wl612Scale0 = h.view->transform().m11();
+    {
+        QWheelEvent wl612Mouse(outsidePt, outsideGpt, QPoint(0, -15), QPoint(0, -120), Qt::NoButton,
+                               Qt::NoModifier, Qt::NoScrollPhase, false,
+                               Qt::MouseEventNotSynthesized, &touchpad);
+        QApplication::sendEvent(h.view->viewport(), &wl612Mouse);
+        CHECK(wl612Mouse.isAccepted());
+    }
+    CHECK(std::abs(h.view->transform().m11() - (wl612Scale0 / 1.12)) < 0.01);
+
+    // 6e) Explicit CanvasScrollMode overrides (MouseZoom vs TrackpadPan + Ctrl+Scroll)
+    h.view->setScrollMode(CanvasScrollMode::MouseZoom);
+    const qreal forceZoom0 = h.view->transform().m11();
+    {
+        QWheelEvent tpEv(outsidePt, outsideGpt, QPoint(0, 15), QPoint(0, 120), Qt::NoButton,
+                         Qt::NoModifier, Qt::ScrollUpdate, false,
+                         Qt::MouseEventSynthesizedBySystem, &touchpad);
+        QApplication::sendEvent(h.view->viewport(), &tpEv);
+    }
+    CHECK(std::abs(h.view->transform().m11() - forceZoom0 * 1.12) < 0.01);
+
+    h.view->setScrollMode(CanvasScrollMode::TrackpadPan);
+    const qreal forcePanScale0 = h.view->transform().m11();
+    const int forcePanY0 = h.view->verticalScrollBar()->value();
+    {
+        // Windows Precision Touchpad style: NotSynthesized + NoScrollPhase + no pixelDelta
+        QWheelEvent winTp(outsidePt, outsideGpt, QPoint(0, 0), QPoint(0, 40), Qt::NoButton,
+                          Qt::NoModifier, Qt::NoScrollPhase, false,
+                          Qt::MouseEventNotSynthesized, &mouse);
+        QApplication::sendEvent(h.view->viewport(), &winTp);
+    }
+    CHECK(std::abs(h.view->transform().m11() - forcePanScale0) < 1e-6);
+    CHECK(h.view->verticalScrollBar()->value() == forcePanY0 - 20);
+    {
+        // Ctrl+Scroll still zooms even in TrackpadPan mode
+        QWheelEvent ctrlZoom(outsidePt, outsideGpt, QPoint(0, 0), QPoint(0, 120), Qt::NoButton,
+                             Qt::ControlModifier, Qt::NoScrollPhase, false,
+                             Qt::MouseEventNotSynthesized, &mouse);
+        QApplication::sendEvent(h.view->viewport(), &ctrlZoom);
+    }
+    CHECK(std::abs(h.view->transform().m11() - forcePanScale0 * 1.12) < 0.01);
+    h.view->setScrollMode(CanvasScrollMode::Auto);
+
     // 7) Pinch over an open WingShellWidget is blocked and does not zoom World Map
     h.view->setActiveIsland("island-1");
     h.view->wings()->setWingOpen(2, true);

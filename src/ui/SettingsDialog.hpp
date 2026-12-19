@@ -45,6 +45,7 @@ private:
     QComboBox* langStdCombo_ = nullptr;
     QComboBox* layoutCombo_ = nullptr;
     QComboBox* primaryFieldCombo_ = nullptr;
+    QComboBox* scrollModeCombo_ = nullptr;
     QCheckBox* chkNulls_ = nullptr;
     QCheckBox* chkLevels_ = nullptr;
     QCheckBox* chkAddrs_ = nullptr;
