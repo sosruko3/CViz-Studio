@@ -1,3 +1,5 @@
+#include "backend/AppPaths.hpp"
+#include "backend/CompilerRunner.hpp"
 #include "backend/StarterTemplates.hpp"
 #include "core/TimelineChapterAnalyzer.hpp"
 #include "ui/AppSettingsStore.hpp"
@@ -23,11 +25,13 @@
 #include <QHeaderView>
 #include <QInputDevice>
 #include <QKeyEvent>
+#include <QListWidget>
 #include <QMainWindow>
 #include <QMouseEvent>
 #include <QNativeGestureEvent>
 #include <QPointingDevice>
 #include <QScrollBar>
+#include <QTableWidget>
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QWheelEvent>
@@ -1435,6 +1439,137 @@ void testZoomInAutoFocusIsland() {
     hCreate.view->endIslandCreationPreview(false, false);
 }
 
+void testArm64DocksAndLinuxPortability() {
+    // 1) RegistersDock ARM64 rendering, NZCV decoding, and clicking 'pc' -> ripActivated
+    RegistersDock regDock;
+    QString activatedPc;
+    QObject::connect(&regDock, &RegistersDock::ripActivated, &regDock,
+                     [&activatedPc](const QString& hex) { activatedPc = hex; });
+
+    TraceStep armStep;
+    armStep.step = 3;
+    armStep.line = 14;
+    armStep.file = "/tmp/bst_demo.c";
+    armStep.func = "insert";
+    armStep.registers = {
+        {"pc", "0x4006b4"},
+        {"sp", "0xffffffffe100"},
+        {"x29", "0xffffffffe120"},
+        {"x30", "0x4006c8"},
+        {"x0", "0x2a"},
+        {"cpsr", "0x60000000"}, // Z + C flags
+    };
+    StackFrame armFrame;
+    armFrame.func = "insert";
+    armFrame.file = "/tmp/bst_demo.c";
+    armFrame.line = 14;
+    armFrame.rsp = "0xffffffffe100";
+    armFrame.rbp = "0xffffffffe120";
+    armStep.stack.push_back(armFrame);
+
+    regDock.renderStep(&armStep, nullptr);
+    auto* regTbl = regDock.findChild<QTableWidget*>();
+    CHECK(regTbl != nullptr);
+    CHECK(regTbl->rowCount() == 6);
+    CHECK(regTbl->item(0, 0)->text() == "pc");
+    CHECK(regTbl->item(1, 0)->text() == "sp");
+    CHECK(regTbl->item(2, 0)->text() == "x29");
+    CHECK(regTbl->item(3, 0)->text() == "x30");
+    CHECK(regTbl->item(4, 0)->text() == "x0");
+    CHECK(regTbl->item(4, 2)->text().contains("AAPCS64"));
+    CHECK(regTbl->item(5, 0)->text() == "cpsr");
+    CHECK(regTbl->item(5, 2)->text() == "Z C");
+
+    emit regTbl->cellClicked(0, 0);
+    CHECK(activatedPc == "0x4006b4");
+
+    // 2) CallStackDock shows 'sp=' and 'SP=... FP=...' on ARM64
+    CallStackDock csDock;
+    csDock.renderStep(&armStep, 0);
+    auto* csList = csDock.findChild<QListWidget*>();
+    CHECK(csList != nullptr && csList->count() == 1);
+    CHECK(csList->item(0)->text().contains("sp=0x..e100"));
+    CHECK(csList->item(0)->toolTip().contains("SP=0xffffffffe100"));
+    CHECK(csList->item(0)->toolTip().contains("FP=0xffffffffe120"));
+
+    // 3) AsmDock switches header to "ARM64 Instruction" and highlights active 'pc' row
+    AsmDock asmDock;
+    AsmUnit armUnit;
+    armUnit.optLevel = "-O0";
+    armUnit.arch = "arm64";
+    armUnit.available = true;
+    AsmFunction fn;
+    fn.name = "insert";
+    fn.instructions = {
+        {"0x4006a0", "stp x29, x30, [sp, #-32]!", "/tmp/bst_demo.c", 12},
+        {"0x4006b4", "bl 400640 <newNode>", "/tmp/bst_demo.c", 14},
+    };
+    armUnit.functions.push_back(fn);
+    asmDock.setTraceAsm("hash-arm64", armUnit, nullptr);
+    asmDock.renderStep(&armStep);
+    auto* asmStack = asmDock.findChild<QStackedWidget*>();
+    CHECK(asmStack != nullptr);
+    auto* flatTbl = qobject_cast<QTableWidget*>(asmStack->widget(1));
+    CHECK(flatTbl != nullptr);
+    CHECK(flatTbl->horizontalHeaderItem(2)->text() == "ARM64 Instruction");
+    // Row 0 is function header, row 1 is 0x4006a0, row 2 is 0x4006b4 (active pc gets ▶ marker)
+    CHECK(flatTbl->rowCount() == 3);
+    CHECK(flatTbl->item(2, 0)->text().contains(QStringLiteral("▶")));
+
+    // 4) AppPaths resolution precedence & first-run workspace seeding
+    QTemporaryDir tmpRoot;
+    CHECK(tmpRoot.isValid());
+    const QDir rootDir(tmpRoot.path());
+
+    // Prefix layout: <prefix>/bin and <prefix>/share/cviz-studio/{themes,resources}
+    CHECK(rootDir.mkpath("prefix/bin"));
+    CHECK(rootDir.mkpath("prefix/share/cviz-studio/themes"));
+    CHECK(rootDir.mkpath("prefix/share/cviz-studio/resources"));
+    const QString resolvedPrefix = AppPaths::resolveAssetRoot(
+        rootDir.filePath("prefix/bin"), {}, rootDir.filePath("nonexistent_src"));
+    CHECK(resolvedPrefix == QDir(rootDir.filePath("prefix/share/cviz-studio")).absolutePath());
+
+    // Portable layout (<appDir>/{themes,resources}) wins over ../share/cviz-studio
+    CHECK(rootDir.mkpath("portable/themes"));
+    CHECK(rootDir.mkpath("portable/resources"));
+    const QString resolvedPortable = AppPaths::resolveAssetRoot(
+        rootDir.filePath("portable"), {}, rootDir.filePath("nonexistent_src"));
+    CHECK(resolvedPortable == QDir(rootDir.filePath("portable")).absolutePath());
+
+    // Workspace precedence: CLI override wins; portable/installed falls back to XDG cviz-studio/workspace
+    const QString cliWs = AppPaths::resolveWorkspaceDir(
+        rootDir.filePath("portable"), resolvedPortable, rootDir.filePath("custom_ws"), {}, {});
+    CHECK(cliWs == QDir(rootDir.filePath("custom_ws")).absolutePath());
+
+    const QString xdgWs = AppPaths::resolveWorkspaceDir(
+        rootDir.filePath("portable"), resolvedPortable, {}, {}, rootDir.filePath("other_dev_src"));
+    CHECK(xdgWs.endsWith("/cviz-studio/workspace"));
+
+    // First-run seeding populates an empty workspace from resources/templates and is idempotent
+    const QString freshWs = rootDir.filePath("fresh_ws");
+    const QString tplDir = QStringLiteral(CVIZ_SOURCE_DIR) + "/resources/templates";
+    CHECK(AppPaths::seedWorkspaceIfEmpty(freshWs, tplDir));
+    CHECK(QFileInfo::exists(freshWs + "/bst_demo.c"));
+    CHECK(!AppPaths::seedWorkspaceIfEmpty(freshWs, tplDir));
+
+    // 5) Real host compile & disassemble smoke test (checks arch stamping + objdump parsing)
+    const QString srcPath = rootDir.filePath("smoke.c");
+    {
+        QFile f(srcPath);
+        CHECK(f.open(QIODevice::WriteOnly));
+        f.write("int add_two(int a, int b) { return a + b; }\nint main(void) { return add_two(1, 2) - 3; }\n");
+    }
+    CompilerRunner runner(QStringLiteral(CVIZ_SOURCE_DIR) + "/resources/tracer/unbuf.h", {});
+    std::stop_source stopSrc;
+    const QString binPath = rootDir.filePath("smoke_bin");
+    const CompileOutcome comp = runner.compile({srcPath}, rootDir.path(), binPath, LangStandard::C17, 5000, stopSrc.get_token());
+    CHECK(comp.ok);
+    const AsmUnit hostAsm = runner.disassembleBinary(binPath, {srcPath}, QStringLiteral("-O0"));
+    CHECK(hostAsm.available);
+    CHECK(hostAsm.arch == CompilerRunner::hostArch());
+    CHECK(!hostAsm.functions.empty());
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -1457,6 +1592,7 @@ int main(int argc, char** argv) {
     testSpatialIslandCreationPreview();
     testSvgIconFactory();
     testZoomInAutoFocusIsland();
+    testArm64DocksAndLinuxPortability();
     std::printf("All layout_tests passed!\n");
     return 0;
 }

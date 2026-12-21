@@ -21,6 +21,9 @@ set(CVIZ_ENABLE_SANITIZERS "AUTO" CACHE STRING "Enable ASan + UBSan on Unix (GCC
 set_property(CACHE CVIZ_ENABLE_SANITIZERS PROPERTY STRINGS "AUTO" "ON" "OFF")
 option(CVIZ_ENABLE_LTO "Enable Link-Time Optimization (IPO/LTO) in Release builds" ON)
 option(CVIZ_NATIVE_OPT "Enable -march=native in Release builds (non-portable, local CPU only)" OFF)
+option(CVIZ_PORTABLE_RPATH "Embed $ORIGIN/lib RPATH on Linux for portable .tar.gz bundles" OFF)
+
+include(GNUInstallDirs)
 
 if(CVIZ_ENABLE_LTO)
   include(CheckIPOSupported)
@@ -133,6 +136,8 @@ target_link_libraries(cviz_core PRIVATE cviz_build_options)
 
 # Layer 2: Qt6::Core backend services
 add_library(cviz_backend STATIC
+  src/backend/AppPaths.hpp
+  src/backend/AppPaths.cpp
   src/backend/ColorContrast.hpp
   src/backend/ThemeManager.hpp
   src/backend/ThemeManager.cpp
@@ -224,6 +229,37 @@ target_compile_definitions(cviz-studio PRIVATE
 )
 if(WIN32)
   target_sources(cviz-studio PRIVATE resources/cviz-studio.rc)
+endif()
+if(UNIX AND NOT APPLE AND CVIZ_PORTABLE_RPATH)
+  set_target_properties(cviz-studio PROPERTIES
+    INSTALL_RPATH "$ORIGIN/lib"
+    BUILD_WITH_INSTALL_RPATH ON
+  )
+endif()
+
+# Install rules (supports /usr, /usr/local, or custom --prefix staging)
+install(TARGETS cviz-studio
+  RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
+)
+install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/themes"
+  DESTINATION "${CMAKE_INSTALL_DATADIR}/cviz-studio"
+)
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/resources/style.qss.in"
+  DESTINATION "${CMAKE_INSTALL_DATADIR}/cviz-studio/resources"
+)
+install(DIRECTORY
+  "${CMAKE_CURRENT_SOURCE_DIR}/resources/icons"
+  "${CMAKE_CURRENT_SOURCE_DIR}/resources/templates"
+  "${CMAKE_CURRENT_SOURCE_DIR}/resources/tracer"
+  DESTINATION "${CMAKE_INSTALL_DATADIR}/cviz-studio/resources"
+)
+if(UNIX AND NOT APPLE)
+  install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/resources/cviz-studio.desktop"
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/applications"
+  )
+  install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/resources/icons/cviz-studio.png"
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/icons/hicolor/256x256/apps"
+  )
 endif()
 
 # Unit tests for pure C++20 core (CTest)

@@ -124,6 +124,10 @@ fi
 echo "==> Configuring (${BUILD_TYPE}, sanitizers=${SANITIZERS}, lto=${ENABLE_LTO}, native=${NATIVE_OPT}) -> ${BUILD_DIR_NAME}/"
 cmake "${CMAKE_ARGS[@]}"
 
+if [[ -f "${BUILD_DIR}/compile_commands.json" ]]; then
+  ln -sfn "${BUILD_DIR_NAME}/compile_commands.json" "${SCRIPT_DIR}/compile_commands.json"
+fi
+
 BUILD_ARGS=(--build "${BUILD_DIR}")
 if [[ -n "${JOBS}" ]]; then
   BUILD_ARGS+=(-j "${JOBS}")

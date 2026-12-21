@@ -1,3 +1,4 @@
+#include "backend/AppPaths.hpp"
 #include "backend/GdbPythonTracer.hpp"
 #include "backend/ThemeManager.hpp"
 #include "backend/TraceController.hpp"
@@ -6,20 +7,11 @@
 #include "ui/MainWindow.hpp"
 
 #include <QApplication>
-#include <QDir>
+#include <QCommandLineOption>
+#include <QCommandLineParser>
 #include <QFileInfo>
 #include <QIcon>
 #include <memory>
-
-namespace {
-
-QString resolveAssetRoot() {
-    const QString appDir = QApplication::applicationDirPath();
-    if (QFileInfo::exists(appDir + "/themes")) return appDir;
-    return QStringLiteral(CVIZ_SOURCE_DIR);
-}
-
-} // namespace
 
 int main(int argc, char* argv[]) {
     QApplication app(argc, argv);
@@ -28,7 +20,29 @@ int main(int argc, char* argv[]) {
     app.setOrganizationName("cviz-studio");
     app.setDesktopFileName("cviz-studio");
 
-    const QString root = resolveAssetRoot();
+    QCommandLineParser parser;
+    parser.setApplicationDescription("C/C++20 Data Structures World & Low-Level Studio");
+    parser.addHelpOption();
+    QCommandLineOption workspaceOpt(
+        {"w", "workspace"},
+        "Directory to store C/C++ sketches and world.json.",
+        "dir"
+    );
+    parser.addOption(workspaceOpt);
+    parser.process(app);
+
+#ifdef CVIZ_SOURCE_DIR
+    const QString compiledSourceDir = QStringLiteral(CVIZ_SOURCE_DIR);
+#else
+    const QString compiledSourceDir;
+#endif
+
+    const QString appDir = QApplication::applicationDirPath();
+    const QString root = cviz::AppPaths::resolveAssetRoot(
+        appDir,
+        qEnvironmentVariable("CVIZ_ASSET_DIR"),
+        compiledSourceDir
+    );
     const QString iconPng = root + "/resources/icons/cviz-studio.png";
     const QString iconIco = root + "/resources/icons/cviz-studio.ico";
     if (QFileInfo::exists(iconPng)) {
@@ -36,13 +50,21 @@ int main(int argc, char* argv[]) {
     } else if (QFileInfo::exists(iconIco)) {
         app.setWindowIcon(QIcon(iconIco));
     }
+
     const QString themesDir = root + "/themes";
     const QString qssTpl = root + "/resources/style.qss.in";
     const QString gdbScript = root + "/resources/tracer/gdb_tracer.py";
     const QString unbufHeader = root + "/resources/tracer/unbuf.h";
     const QString cppMemhook = root + "/resources/tracer/cviz_cpp_memhook.cpp";
-    const QString workspaceDir = root + "/workspace";
     const QString templatesDir = root + "/resources/templates";
+    const QString workspaceDir = cviz::AppPaths::resolveWorkspaceDir(
+        appDir,
+        root,
+        parser.value(workspaceOpt),
+        qEnvironmentVariable("CVIZ_WORKSPACE"),
+        compiledSourceDir
+    );
+    cviz::AppPaths::seedWorkspaceIfEmpty(workspaceDir, templatesDir);
     cviz::setUiIconsDir(root + "/resources/icons/ui");
 
     cviz::ThemeManager themeMgr(themesDir, qssTpl);

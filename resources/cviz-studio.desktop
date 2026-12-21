@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=CViz Studio
+GenericName=C/C++ Data Structures Visualizer
+Comment=Spatial World Map & Low-Level C/C++20 Data Structures Studio
+Exec=cviz-studio %F
+Icon=cviz-studio
+Terminal=false
+Categories=Development;IDE;Debugger;Education;
+StartupWMClass=cviz-studio
+Keywords=C;C++;Data Structures;Debugger;GDB;Assembly;Memory;
