@@ -16,6 +16,16 @@ CompilerRunner::CompilerRunner(QString unbufHeaderPath, QString cppMemhookPath)
     : unbufHeaderPath_(std::move(unbufHeaderPath)),
       cppMemhookPath_(std::move(cppMemhookPath)) {}
 
+std::string CompilerRunner::hostArch() {
+#if defined(__aarch64__) || defined(_M_ARM64)
+    return "arm64";
+#elif defined(__x86_64__) || defined(_M_X64)
+    return "x86_64";
+#else
+    return "";
+#endif
+}
+
 bool CompilerRunner::isCppMode(const QStringList& sourceFiles, LangStandard std) {
     switch (std) {
         case LangStandard::C11:
@@ -152,7 +162,9 @@ CompileOutcome CompilerRunner::compile(
 
     if (compiler.isEmpty()) {
         CompileError err;
-        err.raw = cpp ? "Neither clang++ nor g++ found in PATH." : "Neither clang nor gcc found in PATH.";
+        err.raw = cpp
+            ? "Neither clang++ nor g++ found in PATH. Install clang or g++."
+            : "Neither clang nor gcc found in PATH. Install clang or gcc.";
         err.errors = {{ "", 1, 1, err.raw }};
         res.error = std::move(err);
         return res;
@@ -248,20 +260,30 @@ AsmUnit CompilerRunner::disassembleBinary(
     const QString& optLevel,
     int timeoutMs
 ) const {
+    const std::string arch = hostArch();
     AsmUnit empty;
     empty.optLevel = optLevel.toStdString();
+    empty.arch = arch;
 
     QString tool = QStandardPaths::findExecutable("llvm-objdump");
     QStringList args;
     if (!tool.isEmpty()) {
-        args = {"-d", "-l", "-C", "--x86-asm-syntax=intel", "--no-show-raw-insn", binaryPath};
+        args = {"-d", "-l", "-C"};
+        if (arch == "x86_64") {
+            args << "--x86-asm-syntax=intel";
+        }
+        args << "--no-show-raw-insn" << binaryPath;
     } else {
         tool = QStandardPaths::findExecutable("objdump");
         if (tool.isEmpty()) {
-            empty.error = "Neither llvm-objdump nor objdump found in PATH.";
+            empty.error = "Neither llvm-objdump nor objdump found in PATH (install binutils or llvm).";
             return empty;
         }
-        args = {"-d", "-l", "-C", "-M", "intel", "--no-show-raw-insn", binaryPath};
+        args = {"-d", "-l", "-C"};
+        if (arch == "x86_64") {
+            args << "-M" << "intel";
+        }
+        args << "--no-show-raw-insn" << binaryPath;
     }
 
     QProcess proc;
@@ -279,6 +301,7 @@ AsmUnit CompilerRunner::disassembleBinary(
     }
 
     AsmUnit unit = AsmParser::parseObjdump(stdoutText.toStdString(), stdUserFiles, optLevel.toStdString());
+    unit.arch = arch;
     if (!unit.available) {
         const QString err = QString::fromUtf8(proc.readAllStandardError()).trimmed();
         unit.error = err.isEmpty() ? "No user functions found in disassembly." : err.toStdString();

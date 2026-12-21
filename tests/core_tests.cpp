@@ -659,6 +659,51 @@ void testIslandPlacementEngine() {
     assert(pVis.x < 0.0); // Chooses open left pocket visible in viewport
 }
 
+void testArm64ObjdumpParsing() {
+    const std::string arm64Objdump = R"(
+cviz_bin:     file format elf64-littleaarch64
+
+Disassembly of section .text:
+
+00000000004006a0 <insert>:
+insert():
+/tmp/bst_demo.c:12
+  4006a0:       stp     x29, x30, [sp, #-32]!
+  4006a4:       mov     x29, sp
+/tmp/bst_demo.c:13
+  4006a8:       str     x0, [sp, #24]
+  4006ac:       ldr     x8, [sp, #24]
+  4006b0:       cbnz    x8, 4006bc <insert+0x1c>
+/tmp/bst_demo.c:14
+  4006b4:       bl      400640 <newNode>
+  4006bc:       ldp     x29, x30, [sp], #32
+  4006c0:       ret
+
+00000000004006c4 <main>:
+; /tmp/bst_demo.c:25
+  4006c4:       stp     x29, x30, [sp, #-16]!
+  4006c8:       mov     w0, #0x0
+  4006cc:       ldp     x29, x30, [sp], #16
+  4006d0:       ret
+)";
+
+    const AsmUnit unit = AsmParser::parseObjdump(arm64Objdump, {"/tmp/bst_demo.c"}, "-O0");
+    assert(unit.available);
+    assert(unit.functions.size() == 2);
+    assert(unit.functions[0].name == "insert");
+    assert(unit.functions[0].instructions.size() == 8);
+    assert(unit.functions[0].instructions[0].addrHex == "0x4006a0");
+    assert(unit.functions[0].instructions[0].line == 12);
+    assert(unit.functions[0].instructions[2].line == 13);
+    assert(unit.functions[1].name == "main");
+    assert(unit.functions[1].instructions.size() == 4);
+    assert(unit.functions[1].instructions[0].line == 25);
+
+    const auto byPc = AsmParser::findByAddress(unit, "0x00000000004006b4");
+    assert(byPc.has_value());
+    assert(byPc->funcIdx == 0 && byPc->insnIdx == 5);
+}
+
 } // namespace
 
 int main() {
@@ -672,6 +717,7 @@ int main() {
     testTier1TraceHistoryAnalyzer();
     testTimelineChapterAnalyzer();
     testIslandPlacementEngine();
+    testArm64ObjdumpParsing();
     std::cout << "All core_tests passed!\n";
     return 0;
 }

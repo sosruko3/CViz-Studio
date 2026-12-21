@@ -45,6 +45,7 @@ private:
     QTableWidget* activeSingleTable() const;
     void populateSingleTable(QTableWidget* table, const AsmUnit& unit, const QString& funcFilter, bool isO0);
     void populateDualColumnTable(QTableWidget* table, const AsmUnit& unit, const QString& funcFilter, bool isO0);
+    void updateArchHeaders(const std::string& arch);
     void refreshTables();
     void updateHighlights();
 

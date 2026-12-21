@@ -21,6 +21,7 @@ class CompilerRunner {
 public:
     CompilerRunner(QString unbufHeaderPath, QString cppMemhookPath = {});
 
+    static std::string hostArch();
     static bool isCppMode(const QStringList& sourceFiles, LangStandard std);
     static std::vector<CompileDiagnostic> parseDiagnostics(const QString& stderrText);
 

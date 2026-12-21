@@ -275,7 +275,7 @@ TraceResult GdbPythonTracer::trace(const TraceRequest& req, std::stop_token stop
     const QString gdbExe = QStandardPaths::findExecutable("gdb");
     if (gdbExe.isEmpty()) {
         CompileError err;
-        err.raw = "gdb not found in PATH.";
+        err.raw = "gdb not found in PATH. Install gdb with Python 3 support (e.g. 'sudo apt install gdb' / 'sudo dnf install gdb' / 'sudo pacman -S gdb').";
         err.errors = {{ primarySrc.toStdString(), 1, 1, err.raw }};
         result.compileError = std::move(err);
         return result;
@@ -342,9 +342,16 @@ TraceResult GdbPythonTracer::trace(const TraceRequest& req, std::stop_token stop
     if (!traceFile.open(QIODevice::ReadOnly)) {
         const QString errDetail = (QString::fromUtf8(gdbProc.readAllStandardError()) + "\n" +
                                    QString::fromUtf8(gdbProc.readAllStandardOutput())).trimmed();
+        QString msg;
+        if (errDetail.contains("Python scripting is not supported", Qt::CaseInsensitive) ||
+            errDetail.contains("not supported in this copy of GDB", Qt::CaseInsensitive)) {
+            msg = QStringLiteral("Installed gdb lacks Python 3 scripting support (e.g. gdb-minimal). Install the full 'gdb' package.");
+        } else {
+            msg = "Tracer failed: " + (errDetail.isEmpty() ? QStringLiteral("GDB produced no trace.") : errDetail);
+        }
         result.steps.push_back(makeErrorStep(
             "sigsegv",
-            ("Tracer failed: " + (errDetail.isEmpty() ? QStringLiteral("GDB produced no trace.") : errDetail)).toStdString(),
+            msg.toStdString(),
             primarySrc.toStdString()
         ));
         return result;
@@ -362,6 +369,10 @@ TraceResult GdbPythonTracer::trace(const TraceRequest& req, std::stop_token stop
     }
 
     const auto rootObj = doc.object();
+    result.arch = rootObj.value("arch").toString().toStdString();
+    if (result.arch.empty()) {
+        result.arch = CompilerRunner::hostArch();
+    }
     result.truncated = rootObj.value("truncated").toBool(false);
 
     const auto layoutsObj = rootObj.value("structLayouts").toObject();

@@ -172,6 +172,7 @@ struct AsmFunction {
 
 struct AsmUnit {
     std::string optLevel = "-O0";
+    std::string arch; // canonical: "x86_64" | "arm64" | ""
     bool available = false;
     std::string error;
     std::vector<AsmFunction> functions;
@@ -264,6 +265,7 @@ struct TraceResult {
     std::vector<TraceStep> steps;
     std::map<std::string, StructLayoutInfo> structLayouts;
     AsmUnit asmO0;
+    std::string arch; // canonical: "x86_64" | "arm64" | ""
     std::string sourceHash;
 };
 

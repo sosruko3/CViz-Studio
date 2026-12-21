@@ -136,7 +136,7 @@ void AsmDock::setupUi() {
     // Body stack: 0=empty message, 1=single 3-col table, 2=single 7-col dual table, 3=side-by-side diff
     stack_ = new QStackedWidget(container);
 
-    emptyLbl_ = new QLabel("Run a trace to inspect x86-64 disassembly.", stack_);
+    emptyLbl_ = new QLabel("Run a trace to inspect disassembly.", stack_);
     emptyLbl_->setObjectName("MutedLabel");
     emptyLbl_->setAlignment(Qt::AlignCenter);
     emptyLbl_->setWordWrap(true);
@@ -281,7 +281,32 @@ void AsmDock::setTraceAsm(const QString& sourceHash, const AsmUnit& asmO0, const
         waitingO2_ = true;
         emit o2AsmRequested(sourceHash_);
     }
+    updateArchHeaders(asmO0_.arch);
     refreshTables();
+}
+
+void AsmDock::updateArchHeaders(const std::string& arch) {
+    const bool isArm64 = (arch == "arm64");
+    const QString singleTitle = isArm64
+        ? QStringLiteral("ARM64 Instruction")
+        : QStringLiteral("x86-64 Instruction (Intel)");
+    const QString dualLeftTitle = isArm64
+        ? QStringLiteral("ARM64 Instruction (1–6)")
+        : QStringLiteral("x86-64 Instruction (1–6)");
+    const QString dualRightTitle = isArm64
+        ? QStringLiteral("ARM64 Instruction (7–12)")
+        : QStringLiteral("x86-64 Instruction (7–12)");
+
+    for (auto* tbl : {singleFlatTable_, diffLeftTable_, diffRightTable_}) {
+        if (tbl) tbl->setHorizontalHeaderLabels({"Line", "Addr", singleTitle});
+    }
+    if (singleDualTable_) {
+        singleDualTable_->setHorizontalHeaderLabels({
+            "Line", "Addr", dualLeftTitle,
+            "",
+            "Line", "Addr", dualRightTitle,
+        });
+    }
 }
 
 void AsmDock::setO2Asm(const QString& sourceHash, const AsmUnit& asmO2) {
@@ -300,6 +325,9 @@ void AsmDock::renderStep(const TraceStep* step) {
         activeFile_ = QString::fromStdString(step->file);
         activeLine_ = step->line;
         auto it = step->registers.find("rip");
+        if (it == step->registers.end()) {
+            it = step->registers.find("pc");
+        }
         activeRip_ = (it != step->registers.end())
                          ? QString::fromStdString(AsmParser::normalizeAddrHex(it->second))
                          : QString();

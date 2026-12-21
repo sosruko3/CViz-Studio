@@ -78,7 +78,7 @@ constexpr std::array<const char*, kNumWings> kNotchTips{
     "Toggle Call Stack / Registers wing (1)",
     "Toggle C / C++ Source wing (4)",
     "Toggle Console & Variables wing (2)",
-    "Toggle x86-64 ASM / Struct X-Ray wing (3)",
+    "Toggle ASM / Struct X-Ray wing (3)",
 };
 
 void setGeometryIfChanged(QWidget* w, const QRect& r) {
@@ -233,7 +233,7 @@ void WingOverlayManager::setupPanels(
         wings_[1]->setCustomHeaderWidget(codeHeaderWidget);
     }
     wings_[2]->addTab("Console & Variables", consoleVars);
-    wings_[3]->addTab("x86-64 ASM", asmPanel);
+    wings_[3]->addTab("ASM", asmPanel);
     wings_[3]->addTab("Struct X-Ray", structXRay);
 }
 

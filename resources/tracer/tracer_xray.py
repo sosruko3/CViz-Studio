@@ -2,6 +2,7 @@
 
 import gdb
 import os
+import platform
 
 from tracer_types import (
     is_stl_type,
@@ -11,12 +12,38 @@ from tracer_types import (
     type_full_name,
 )
 
-CORE_REGS = (
+X86_64_REGS = (
     "rip", "rsp", "rbp",
     "rax", "rbx", "rcx", "rdx", "rsi", "rdi",
     "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15",
     "eflags",
 )
+
+ARM64_REGS = (
+    "pc", "sp", "x29", "x30",
+    "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7",
+    "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15",
+    "cpsr",
+)
+
+
+def detect_arch(frame=None):
+    """Return canonical architecture name ('arm64' or 'x86_64')."""
+    if frame is not None:
+        try:
+            arch = frame.architecture()
+            if arch is not None:
+                name = (arch.name() or "").lower()
+                if "aarch64" in name or "arm64" in name:
+                    return "arm64"
+                if "x86-64" in name or "x86_64" in name:
+                    return "x86_64"
+        except (gdb.error, AttributeError):
+            pass
+    mach = (platform.machine() or "").lower()
+    if mach in ("aarch64", "arm64"):
+        return "arm64"
+    return "x86_64"
 
 
 class MemLogTracker:
@@ -188,7 +215,8 @@ def capture_registers(frame):
     regs = {}
     if frame is None:
         return regs
-    for r in CORE_REGS:
+    reg_names = ARM64_REGS if detect_arch(frame) == "arm64" else X86_64_REGS
+    for r in reg_names:
         try:
             rv = frame.read_register(r)
             regs[r] = hex(int(rv) & 0xFFFFFFFFFFFFFFFF)
@@ -198,14 +226,15 @@ def capture_registers(frame):
 
 
 def read_frame_sp_bp(frame):
+    sp_name, bp_name = ("sp", "x29") if detect_arch(frame) == "arm64" else ("rsp", "rbp")
     rsp = ""
     rbp = ""
     try:
-        rsp = hex(int(frame.read_register("rsp")) & 0xFFFFFFFFFFFFFFFF)
+        rsp = hex(int(frame.read_register(sp_name)) & 0xFFFFFFFFFFFFFFFF)
     except (gdb.error, ValueError):
         pass
     try:
-        rbp = hex(int(frame.read_register("rbp")) & 0xFFFFFFFFFFFFFFFF)
+        rbp = hex(int(frame.read_register(bp_name)) & 0xFFFFFFFFFFFFFFFF)
     except (gdb.error, ValueError):
         pass
     return rsp, rbp

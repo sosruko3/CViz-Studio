@@ -100,11 +100,16 @@ void CallStackDock::renderStep(const TraceStep* step, int selectedFrameIdx) {
     depthLbl_->setText(QString("%1 frame%2").arg(nFrames).arg(nFrames == 1 ? "" : "s"));
     const int selIdx = (nFrames > 0) ? std::clamp(selectedFrameIdx, 0, nFrames - 1) : -1;
 
+    const bool isArm64 = step->registers.find("pc") != step->registers.end() ||
+                         step->registers.find("x29") != step->registers.end();
+    const QString spPrefix = isArm64 ? QStringLiteral("  sp=") : QStringLiteral("  rsp=");
+    const QString spTipLabel = isArm64 ? QStringLiteral("SP=%1  FP=%2") : QStringLiteral("RSP=%1  RBP=%2");
+
     for (int i = 0; i < nFrames; ++i) {
         const auto& fr = step->stack[static_cast<size_t>(i)];
         QString spInfo;
         if (!fr.rsp.empty()) {
-            spInfo = "  rsp=" + compactAddrTag(fr.rsp);
+            spInfo = spPrefix + compactAddrTag(fr.rsp);
         }
         const QString label = QString("%1()%2 L%3%4")
                                   .arg(QString::fromStdString(fr.func))
@@ -113,7 +118,7 @@ void CallStackDock::renderStep(const TraceStep* step, int selectedFrameIdx) {
                                   .arg(spInfo);
         auto* item = new QListWidgetItem(label, stackList_);
         if (!fr.rsp.empty() || !fr.rbp.empty()) {
-            item->setToolTip(QString("RSP=%1  RBP=%2")
+            item->setToolTip(spTipLabel
                                  .arg(QString::fromStdString(fr.rsp), QString::fromStdString(fr.rbp)));
         }
     }

@@ -13,7 +13,7 @@ namespace cviz {
 
 namespace {
 
-const std::vector<std::string>& registerOrder() {
+const std::vector<std::string>& x86RegisterOrder() {
     static const std::vector<std::string> kOrder = {
         "rip", "rsp", "rbp",
         "rax", "rbx", "rcx", "rdx",
@@ -22,6 +22,20 @@ const std::vector<std::string>& registerOrder() {
         "eflags",
     };
     return kOrder;
+}
+
+const std::vector<std::string>& arm64RegisterOrder() {
+    static const std::vector<std::string> kOrder = {
+        "pc", "sp", "x29", "x30",
+        "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7",
+        "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15",
+        "cpsr",
+    };
+    return kOrder;
+}
+
+bool isArm64Regs(const RegisterMap& regs) {
+    return regs.find("pc") != regs.end() || regs.find("x29") != regs.end();
 }
 
 bool parseHex64(const std::string& hexStr, uint64_t& out) {
@@ -47,16 +61,35 @@ QString decodeEflags(uint64_t f) {
     return bits.isEmpty() ? QStringLiteral("flags: none") : bits.join(" ");
 }
 
+QString decodeCpsr(uint64_t f) {
+    QStringList bits;
+    if (f & (1ULL << 31)) bits << "N";
+    if (f & (1ULL << 30)) bits << "Z";
+    if (f & (1ULL << 29)) bits << "C";
+    if (f & (1ULL << 28)) bits << "V";
+    return bits.isEmpty() ? QStringLiteral("flags: none") : bits.join(" ");
+}
+
 QString noteForReg(const std::string& reg, uint64_t val, bool parsed) {
-    if (reg == "rip") return QStringLiteral("Instruction Pointer (click → ASM)");
-    if (reg == "rsp") return QStringLiteral("Stack Top");
-    if (reg == "rbp") return QStringLiteral("Frame Base");
+    if (reg == "rip" || reg == "pc") return QStringLiteral("Instruction Pointer (click → ASM)");
+    if (reg == "rsp" || reg == "sp") return QStringLiteral("Stack Top");
+    if (reg == "rbp" || reg == "x29") return QStringLiteral("Frame Base");
+    if (reg == "x30") return QStringLiteral("Link Register (Return Addr)");
     if (reg == "rdi") return QStringLiteral("Arg 1 (SysV ABI)");
     if (reg == "rsi") return QStringLiteral("Arg 2 (SysV ABI)");
     if (reg == "rdx") return QStringLiteral("Arg 3 (SysV ABI)");
     if (reg == "rcx") return QStringLiteral("Arg 4 (SysV ABI)");
     if (reg == "rax") return QStringLiteral("Return / Accumulator");
+    if (reg == "x0") return QStringLiteral("Arg 1 / Return (AAPCS64)");
+    if (reg == "x1") return QStringLiteral("Arg 2 (AAPCS64)");
+    if (reg == "x2") return QStringLiteral("Arg 3 (AAPCS64)");
+    if (reg == "x3") return QStringLiteral("Arg 4 (AAPCS64)");
+    if (reg == "x4") return QStringLiteral("Arg 5 (AAPCS64)");
+    if (reg == "x5") return QStringLiteral("Arg 6 (AAPCS64)");
+    if (reg == "x6") return QStringLiteral("Arg 7 (AAPCS64)");
+    if (reg == "x7") return QStringLiteral("Arg 8 (AAPCS64)");
     if (reg == "eflags" && parsed) return decodeEflags(val);
+    if (reg == "cpsr" && parsed) return decodeCpsr(val);
     return QString();
 }
 
@@ -130,7 +163,9 @@ void RegistersDock::setupUi() {
     connect(table_, &QTableWidget::cellClicked, this, [this](int row, int) {
         if (row < 0) return;
         auto* nameItem = table_->item(row, 0);
-        if (!nameItem || nameItem->text() != QStringLiteral("rip")) return;
+        if (!nameItem) return;
+        const QString rName = nameItem->text();
+        if (rName != QStringLiteral("rip") && rName != QStringLiteral("pc")) return;
         const QString rawHex = nameItem->data(Qt::UserRole).toString();
         if (!rawHex.isEmpty()) emit ripActivated(rawHex);
     });
@@ -202,7 +237,9 @@ void RegistersDock::refreshTable() {
         auto* cVal = new QTableWidgetItem(valText);
         auto* cNote = new QTableWidgetItem(noteForReg(rName, val, ok));
 
-        cReg->setForeground(rName == "rip" || rName == "rsp" || rName == "rbp" ? accent : text0);
+        const bool isKeyReg = (rName == "rip" || rName == "rsp" || rName == "rbp" ||
+                               rName == "pc" || rName == "sp" || rName == "x29" || rName == "x30");
+        cReg->setForeground(isKeyReg ? accent : text0);
         cVal->setForeground(text0);
         cNote->setForeground(text2);
 
@@ -217,7 +254,8 @@ void RegistersDock::refreshTable() {
         table_->setItem(row, 2, cNote);
     };
 
-    for (const auto& rName : registerOrder()) {
+    const auto& order = isArm64Regs(curRegs_) ? arm64RegisterOrder() : x86RegisterOrder();
+    for (const auto& rName : order) {
         auto it = curRegs_.find(rName);
         if (it != curRegs_.end()) {
             appendReg(it->first, it->second);

@@ -11,7 +11,7 @@ if _THIS_DIR not in sys.path:
     sys.path.insert(0, _THIS_DIR)
 
 from tracer_graph import collect_frame_symbols, collect_global_seeds, discover_graph
-from tracer_xray import MemLogTracker, capture_registers, read_frame_sp_bp
+from tracer_xray import MemLogTracker, capture_registers, detect_arch, read_frame_sp_bp
 
 SRC_PATH = os.path.abspath(os.environ.get("CVIZ_SRC", "")) if os.environ.get("CVIZ_SRC") else ""
 PROJECT_DIR = os.path.abspath(os.environ.get("CVIZ_PROJECT_DIR", "")) if os.environ.get("CVIZ_PROJECT_DIR") else ""
@@ -283,6 +283,12 @@ def main():
             json.dump({"steps": steps, "truncated": False, "structLayouts": struct_layouts}, f)
         return
 
+    detected_arch = detect_arch()
+    try:
+        detected_arch = detect_arch(gdb.newest_frame())
+    except gdb.error:
+        pass
+
     last_valid_snap = None
     non_user_hops = 0
     main_saw_return = False
@@ -384,7 +390,12 @@ def main():
             })
 
     with open(OUT_PATH, "w", encoding="utf-8") as f:
-        json.dump({"steps": steps, "truncated": truncated, "structLayouts": struct_layouts}, f)
+        json.dump({
+            "arch": detected_arch,
+            "steps": steps,
+            "truncated": truncated,
+            "structLayouts": struct_layouts,
+        }, f)
 
 
 try:
