@@ -1,6 +1,7 @@
 # Build outputs & CMake / IDE artifacts
 build/
 build-*/
+dist/
 CMakeUserPresets.json
 compile_commands.json
 .cache/
