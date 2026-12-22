@@ -18,7 +18,7 @@ Spatial world map and low-level C/C++20 data structures visualizer built with C+
 Grab the archive for your OS and architecture from [Releases](https://github.com/sosruko3/CViz-Studio/releases):
 
 - **Linux (`.tar.gz`):** Extract and run `./cviz-studio`. Make sure `clang`/`gcc`, `gdb` (not `gdb-minimal`), and `llvm-objdump`/`objdump` are installed.
-- **Windows (`.zip`):** Extract and run `cviz-studio.exe`. Install [MSYS2](https://www.msys2.org/) and add `C:\msys64\ucrt64\bin` (`x86_64`) or `C:\msys64\clangarm64\bin` (`ARM64`) to `PATH`.
+- **Windows (`.zip`):** Extract and run `cviz-studio.exe`. Install [MSYS2](https://www.msys2.org/), run `pacman -S --needed mingw-w64-ucrt-x86_64-{clang,llvm,gdb,python}` (`UCRT64`) or `mingw-w64-clang-aarch64-{clang,llvm,gdb,python}` (`CLANGARM64`), and add `C:\msys64\ucrt64\bin` or `C:\msys64\clangarm64\bin` to `PATH`.
 - **macOS (`.dmg`):** Run `xcode-select --install`, drag **CViz Studio.app** to `/Applications`. First launch on ad-hoc builds: Right-Click → **Open**, or run `xattr -cr "/Applications/CViz Studio.app"`.
 
 ## Settings & Workspace
