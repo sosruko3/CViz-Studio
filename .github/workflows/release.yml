@@ -129,14 +129,15 @@ jobs:
           root = pathlib.Path(sys.argv[1]).resolve()
           objdump = sys.argv[2]
 
-          # Collect bundled DLLs (case-insensitive) plus Windows system directories.
+          # Collect bundled DLLs (case-insensitive) plus Windows system directories (including winspool.drv).
           available = {p.name.lower() for p in root.glob("*.dll")}
           win_sys = set()
           for sys_dir in ("C:/Windows/System32", "C:/Windows/SysWOW64", "C:/Windows"):
               dp = pathlib.Path(sys_dir)
               if dp.is_dir():
-                  for p in dp.glob("*.dll"):
-                      win_sys.add(p.name.lower())
+                  for pattern in ("*.dll", "*.drv"):
+                      for p in dp.glob(pattern):
+                          win_sys.add(p.name.lower())
 
           targets = [root / "cviz-studio.exe"] + sorted(
               p for p in root.rglob("*.dll") if p.parent != root
@@ -146,12 +147,26 @@ jobs:
           missing = []
           for target in targets:
               proc = subprocess.run([objdump, "-p", str(target)], capture_output=True, text=True, check=True)
+              target_name_l = target.name.lower()
+              in_export_table = False
               for line in proc.stdout.splitlines():
+                  stripped = line.strip()
+                  # llvm-objdump prints "DLL Name: <self>.dll" inside the Export Table; only inspect imports.
+                  if stripped.startswith("Export Table:") or stripped.startswith("The Export Tables"):
+                      in_export_table = True
+                      continue
+                  if stripped.startswith("The Import Tables") or stripped.startswith("Import Tables:") or stripped.startswith("Delay Import"):
+                      in_export_table = False
+                      continue
+                  if in_export_table:
+                      continue
                   m = dll_re.match(line)
                   if not m:
                       continue
                   dep = m.group(1)
                   dep_l = dep.lower()
+                  if dep_l == target_name_l:
+                      continue
                   if dep_l.startswith(("api-ms-win-", "ext-ms-win-")):
                       continue
                   if dep_l not in available and dep_l not in win_sys:
@@ -200,7 +215,13 @@ jobs:
           ctest --test-dir build-portable --output-on-failure
 
       - name: Create portable DMG
-        run: ./scripts/package-macos-dmg.sh --binary build-portable/cviz-studio
+        run: |
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            PKG_VER="${GITHUB_REF_NAME#v}"
+          else
+            PKG_VER="0.1.0"
+          fi
+          ./scripts/package-macos-dmg.sh --binary build-portable/cviz-studio --version "$PKG_VER"
 
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v4

@@ -103,13 +103,24 @@ find "$RES_DIR/resources/tracer" -name "*.pyc" -type f -delete 2>/dev/null || tr
 # Bundle Qt frameworks, QScintilla dylib, and plugins into Contents/Frameworks & Contents/PlugIns
 "$MACDEPLOYQT" "$APP_DIR" -verbose=1
 
-# Verify zero absolute Homebrew or /usr/local dylib leaks remain in the bundle.
+# Verify zero absolute Homebrew or /usr/local LC_LOAD_DYLIB leaks remain in the bundle.
+# Rewrite any leftover self LC_ID_DYLIB entries (line 2 of otool -L) before checking imports.
 echo "Checking bundled Mach-O install names with otool -L..."
 LEAKS=0
 while IFS= read -r -d '' bin_file; do
-  if otool -L "$bin_file" 2>/dev/null | grep -E '^\s+(/opt/homebrew/|/usr/local/)' >/dev/null; then
+  if [[ "$bin_file" == "$MACOS_DIR/cviz-studio" ]]; then
+    deps="$(otool -L "$bin_file" 2>/dev/null | tail -n +2 || true)"
+  else
+    self_id="$(otool -L "$bin_file" 2>/dev/null | sed -n '2p' | awk '{print $1}' || true)"
+    if [[ "$self_id" == /opt/homebrew/* || "$self_id" == /usr/local/* ]]; then
+      chmod u+w "$bin_file"
+      install_name_tool -id "@rpath/$(basename "$bin_file")" "$bin_file"
+    fi
+    deps="$(otool -L "$bin_file" 2>/dev/null | tail -n +3 || true)"
+  fi
+  if printf '%s\n' "$deps" | grep -E '^\s+(/opt/homebrew/|/usr/local/)' >/dev/null; then
     echo "LEAKED DYLIB in $bin_file:" >&2
-    otool -L "$bin_file" | grep -E '^\s+(/opt/homebrew/|/usr/local/)' >&2
+    printf '%s\n' "$deps" | grep -E '^\s+(/opt/homebrew/|/usr/local/)' >&2
     LEAKS=1
   fi
 done < <(find "$CONTENTS" -type f \( -path "$MACOS_DIR/cviz-studio" -o -name "*.dylib" -o -path "*.framework/Versions/*/*" \) -print0)

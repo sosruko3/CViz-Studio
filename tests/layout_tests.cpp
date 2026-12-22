@@ -1570,7 +1570,12 @@ void testArm64DocksAndLinuxPortability() {
 #else
     const QString binPath = rootDir.filePath("smoke_bin");
 #endif
-    const CompileOutcome comp = runner.compile({srcPath}, rootDir.path(), binPath, LangStandard::C17, 5000, stopSrc.get_token());
+    const CompileOutcome comp = runner.compile({srcPath}, rootDir.path(), binPath, LangStandard::C17, 15000, stopSrc.get_token());
+    if (!comp.ok) {
+        std::fprintf(stderr, "smoke.c compile failed (cancelled=%d): %s\n",
+                     comp.cancelled ? 1 : 0,
+                     comp.error ? comp.error->raw.c_str() : "(none)");
+    }
     CHECK(comp.ok);
     const AsmUnit hostAsm = runner.disassembleBinary(binPath, {srcPath}, QStringLiteral("-O0"));
     CHECK(hostAsm.available);

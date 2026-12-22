@@ -228,7 +228,7 @@ CompileOutcome CompilerRunner::compile(
 
     QProcess proc;
     proc.start(compiler, args);
-    if (!proc.waitForStarted(2000)) {
+    if (!proc.waitForStarted(5000)) {
         CompileError err;
         err.raw = ("Failed to launch compiler: " + compiler).toStdString();
         err.errors = {{ "", 1, 1, err.raw }};
