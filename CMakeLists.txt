@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(cviz-studio VERSION 0.1.0 LANGUAGES CXX)
+project(cviz-studio VERSION 1.0.0 LANGUAGES CXX)
 
 # Default to RelWithDebInfo for single-config generators (Ninja / Make) if unspecified
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
@@ -234,6 +234,7 @@ add_executable(cviz-studio
 target_link_libraries(cviz-studio PRIVATE cviz_ui cviz_build_options)
 target_compile_definitions(cviz-studio PRIVATE
   CVIZ_SOURCE_DIR="${_cviz_src_dir}"
+  CVIZ_VERSION="${PROJECT_VERSION}"
 )
 if(WIN32)
   target_sources(cviz-studio PRIVATE resources/cviz-studio.rc)

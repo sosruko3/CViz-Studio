@@ -8,7 +8,7 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 BINARY="$REPO_ROOT/build-portable/cviz-studio"
 OUT_DIR="$REPO_ROOT/dist"
-VERSION="0.1.0"
+VERSION=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -34,6 +34,14 @@ while [[ $# -gt 0 ]]; do
       ;;
   esac
 done
+
+if [[ -z "$VERSION" ]]; then
+  VERSION="$(sed -nE 's/^project\(cviz-studio VERSION ([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' "$REPO_ROOT/CMakeLists.txt")"
+  if [[ -z "$VERSION" ]]; then
+    echo "Error: failed to read project VERSION from $REPO_ROOT/CMakeLists.txt" >&2
+    exit 1
+  fi
+fi
 
 if [[ ! -f "$BINARY" ]]; then
   echo "Error: binary not found: $BINARY" >&2

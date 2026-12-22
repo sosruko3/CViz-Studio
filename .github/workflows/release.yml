@@ -217,11 +217,10 @@ jobs:
       - name: Create portable DMG
         run: |
           if [ "$GITHUB_REF_TYPE" = "tag" ]; then
-            PKG_VER="${GITHUB_REF_NAME#v}"
+            ./scripts/package-macos-dmg.sh --binary build-portable/cviz-studio --version "${GITHUB_REF_NAME#v}"
           else
-            PKG_VER="0.1.0"
+            ./scripts/package-macos-dmg.sh --binary build-portable/cviz-studio
           fi
-          ./scripts/package-macos-dmg.sh --binary build-portable/cviz-studio --version "$PKG_VER"
 
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v4

@@ -17,6 +17,9 @@
 int main(int argc, char* argv[]) {
     QApplication app(argc, argv);
     app.setApplicationName("cviz-studio");
+#ifdef CVIZ_VERSION
+    app.setApplicationVersion(QStringLiteral(CVIZ_VERSION));
+#endif
     app.setApplicationDisplayName("CViz Studio");
     app.setOrganizationName("cviz-studio");
     app.setDesktopFileName("cviz-studio");
@@ -24,6 +27,7 @@ int main(int argc, char* argv[]) {
     QCommandLineParser parser;
     parser.setApplicationDescription("C/C++20 Data Structures World & Low-Level Studio");
     parser.addHelpOption();
+    parser.addVersionOption();
     QCommandLineOption workspaceOpt(
         {"w", "workspace"},
         "Directory to store C/C++ sketches and world.json.",
