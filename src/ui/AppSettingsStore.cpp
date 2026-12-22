@@ -5,8 +5,8 @@
 namespace cviz {
 
 QSettings AppSettingsStore::createSettings() {
-#ifdef Q_OS_WIN
-    // Use INI format on Windows to avoid Registry keys and keep settings portable in %APPDATA%\cviz-studio\.
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+    // Use human-editable INI format on Windows (avoids Registry) and macOS (avoids binary .plist).
     return QSettings(QSettings::IniFormat, QSettings::UserScope, "cviz-studio", "cviz-studio");
 #else
     // Preserve native Linux QSettings path (~/.config/cviz-studio/cviz-studio.conf).

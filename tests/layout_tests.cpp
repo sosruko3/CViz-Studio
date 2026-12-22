@@ -1,6 +1,7 @@
 #include "backend/AppPaths.hpp"
 #include "backend/CompilerRunner.hpp"
 #include "backend/GdbPythonTracer.hpp"
+#include "backend/LldbPythonTracer.hpp"
 #include "backend/StarterTemplates.hpp"
 #include "backend/WorkspaceManager.hpp"
 #include "core/TimelineChapterAnalyzer.hpp"
@@ -1674,10 +1675,17 @@ void testWindowsCompatibility() {
 }
 
 void testEndToEndCppStlTrace() {
-    const QString gdbExe = QStandardPaths::findExecutable("gdb");
+#ifdef Q_OS_MACOS
+    QString dbgExe = QStandardPaths::findExecutable("lldb");
+    if (dbgExe.isEmpty() && QFileInfo::exists("/usr/bin/lldb")) {
+        dbgExe = QStringLiteral("/usr/bin/lldb");
+    }
+#else
+    const QString dbgExe = QStandardPaths::findExecutable("gdb");
+#endif
     const bool hasCpp = !QStandardPaths::findExecutable("clang++").isEmpty() ||
                         !QStandardPaths::findExecutable("g++").isEmpty();
-    if (gdbExe.isEmpty() || !hasCpp) {
+    if (dbgExe.isEmpty() || !hasCpp) {
         return;
     }
 
@@ -1707,12 +1715,21 @@ void testEndToEndCppStlTrace() {
     }
 
     const QString root = QStringLiteral(CVIZ_SOURCE_DIR);
+#ifdef Q_OS_MACOS
+    LldbPythonTracer tracer(
+        root + "/resources/tracer/lldb_tracer.py",
+        root + "/resources/tracer/unbuf.h",
+        root + "/resources/tracer/cviz_cpp_memhook.cpp",
+        tmpDir.path()
+    );
+#else
     GdbPythonTracer tracer(
         root + "/resources/tracer/gdb_tracer.py",
         root + "/resources/tracer/unbuf.h",
         root + "/resources/tracer/cviz_cpp_memhook.cpp",
         tmpDir.path()
     );
+#endif
 
     TraceRequest req;
     req.filePath = srcPath.toStdString();

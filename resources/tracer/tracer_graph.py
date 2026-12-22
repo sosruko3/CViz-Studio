@@ -2,6 +2,7 @@
 
 import gdb
 
+from tracer_common import SIBLING_LEN_FIELDS
 from tracer_types import (
     MAX_ARRAY_LEN,
     MAX_GRID_DIM,
@@ -25,8 +26,6 @@ from tracer_types import (
     unwrap_stl_smart_ptr,
 )
 from tracer_xray import record_struct_layout
-
-SIBLING_LEN_FIELDS = ("capacity", "cap", "size", "len", "length", "count", "n")
 
 
 def extract_primitive_grid(val):

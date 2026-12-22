@@ -189,8 +189,8 @@ CompileOutcome CompilerRunner::compile(
     if (compiler.isEmpty()) {
         CompileError err;
         err.raw = cpp
-            ? "Neither clang++ nor g++ found in PATH. Install clang or g++ (on Windows MSYS2 UCRT64: 'pacman -S mingw-w64-ucrt-x86_64-clang' and add C:\\msys64\\ucrt64\\bin to PATH)."
-            : "Neither clang nor gcc found in PATH. Install clang or gcc (on Windows MSYS2 UCRT64: 'pacman -S mingw-w64-ucrt-x86_64-clang' and add C:\\msys64\\ucrt64\\bin to PATH).";
+            ? "Neither clang++ nor g++ found in PATH. Install clang or g++ (on macOS: 'xcode-select --install'; on Windows MSYS2 UCRT64: 'pacman -S mingw-w64-ucrt-x86_64-clang' and add C:\\msys64\\ucrt64\\bin to PATH)."
+            : "Neither clang nor gcc found in PATH. Install clang or gcc (on macOS: 'xcode-select --install'; on Windows MSYS2 UCRT64: 'pacman -S mingw-w64-ucrt-x86_64-clang' and add C:\\msys64\\ucrt64\\bin to PATH).";
         err.errors = {{ "", 1, 1, err.raw }};
         res.error = std::move(err);
         return res;
@@ -296,19 +296,26 @@ AsmUnit CompilerRunner::disassembleBinary(
         if (arch == "x86_64") {
             args << "--x86-asm-syntax=intel";
         }
-        args << "--no-show-raw-insn" << binaryPath;
+        args << "--no-show-raw-insn";
     } else {
         tool = QStandardPaths::findExecutable("objdump");
         if (tool.isEmpty()) {
-            empty.error = "Neither llvm-objdump nor objdump found in PATH (install binutils or llvm; on Windows MSYS2 UCRT64: 'pacman -S mingw-w64-ucrt-x86_64-llvm' and add C:\\msys64\\ucrt64\\bin to PATH).";
+            empty.error = "Neither llvm-objdump nor objdump found in PATH (install binutils or llvm; on macOS: 'xcode-select --install'; on Windows MSYS2 UCRT64: 'pacman -S mingw-w64-ucrt-x86_64-llvm' and add C:\\msys64\\ucrt64\\bin to PATH).";
             return empty;
         }
         args = {"-d", "-l", "-C"};
         if (arch == "x86_64") {
             args << "-M" << "intel";
         }
-        args << "--no-show-raw-insn" << binaryPath;
+        args << "--no-show-raw-insn";
     }
+    // Apple ld keeps DWARF in a sibling .dSYM bundle; pass it so -l emits source line numbers.
+    const QString binName = QFileInfo(binaryPath).fileName();
+    const QString dsymDwarf = binaryPath + QStringLiteral(".dSYM/Contents/Resources/DWARF/") + binName;
+    if (QFileInfo::exists(dsymDwarf)) {
+        args << (QStringLiteral("--dsym=") + dsymDwarf);
+    }
+    args << binaryPath;
 
     QProcess proc;
     proc.start(tool, args);

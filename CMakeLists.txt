@@ -144,8 +144,12 @@ add_library(cviz_backend STATIC
   src/backend/ThemeManager.cpp
   src/backend/CompilerRunner.hpp
   src/backend/CompilerRunner.cpp
+  src/backend/TraceJsonParser.hpp
+  src/backend/TraceJsonParser.cpp
   src/backend/GdbPythonTracer.hpp
   src/backend/GdbPythonTracer.cpp
+  src/backend/LldbPythonTracer.hpp
+  src/backend/LldbPythonTracer.cpp
   src/backend/TraceController.hpp
   src/backend/TraceController.cpp
   src/backend/StarterTemplates.hpp

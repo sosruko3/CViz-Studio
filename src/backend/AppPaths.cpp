@@ -62,6 +62,11 @@ QString resolveAssetRoot(
         return QDir(appDir).absolutePath();
     }
     if (!appDir.isEmpty()) {
+        // macOS .app bundle layout: <App>.app/Contents/MacOS/../Resources
+        const QString macResources = QDir::cleanPath(appDir + "/../Resources");
+        if (isValidAssetRoot(macResources)) {
+            return QDir(macResources).absolutePath();
+        }
         const QString prefixShare = QDir::cleanPath(appDir + "/../share/cviz-studio");
         if (isValidAssetRoot(prefixShare)) {
             return QDir(prefixShare).absolutePath();
@@ -113,6 +118,8 @@ QString resolveWorkspaceDir(
         if (dataBase.isEmpty()) {
             dataBase = QDir::homePath() + QStringLiteral("/AppData/Local");
         }
+#elif defined(Q_OS_MACOS)
+        dataBase = QDir::homePath() + QStringLiteral("/Library/Application Support");
 #else
         dataBase = QDir::homePath() + QStringLiteral("/.local/share");
 #endif

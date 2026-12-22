@@ -3,11 +3,13 @@
 
 find_path(QSCINTILLA_QT6_INCLUDE_DIR
   NAMES Qsci/qsciscintilla.h
+  HINTS /opt/homebrew/include /opt/homebrew/opt/qscintilla2/include /usr/local/include
   PATH_SUFFIXES qt6 qt6/Qsci
 )
 
 find_library(QSCINTILLA_QT6_LIBRARY
   NAMES qscintilla2_qt6 qscintilla2-qt6 qscintilla2_qt6d
+  HINTS /opt/homebrew/lib /opt/homebrew/opt/qscintilla2/lib /usr/local/lib
 )
 
 set(_qsci_fail_msg

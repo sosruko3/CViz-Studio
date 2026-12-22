@@ -86,12 +86,16 @@ bool isSystemHeaderPath(std::string_view file) {
            norm.find("/clang64/") != std::string::npos ||
            norm.find("/clangarm64/") != std::string::npos ||
            norm.find("windows kits") != std::string::npos ||
-           norm.find("microsoft visual studio") != std::string::npos;
+           norm.find("microsoft visual studio") != std::string::npos ||
+           norm.find("/applications/xcode") != std::string::npos ||
+           norm.find("/library/developer/commandlinetools") != std::string::npos ||
+           norm.find("/system/library/") != std::string::npos ||
+           norm.find("/opt/homebrew/") != std::string::npos;
 }
 
 bool isRuntimeWrapperFunction(std::string_view funcName) {
     if (funcName.find("@plt") != std::string_view::npos) return true;
-    static constexpr std::array<std::string_view, 22> kExact = {
+    static constexpr std::array<std::string_view, 25> kExact = {
         "_init",
         "_fini",
         "_start",
@@ -114,11 +118,14 @@ bool isRuntimeWrapperFunction(std::string_view funcName) {
         "__security_init_cookie",
         "__C_specific_handler",
         "atexit",
+        "dyld_stub_binder",
+        "__mh_execute_header",
+        "___clang_call_terminate",
     };
     for (const std::string_view name : kExact) {
         if (funcName == name) return true;
     }
-    static constexpr std::array<std::string_view, 8> kPrefixes = {
+    static constexpr std::array<std::string_view, 10> kPrefixes = {
         "__libc",
         "__do_global",
         "_dl_",
@@ -127,6 +134,8 @@ bool isRuntimeWrapperFunction(std::string_view funcName) {
         "deregister_tm",
         "__mingw_",
         "_Unwind_",
+        "__dyld_",
+        "_cviz_",
     };
     for (const std::string_view prefix : kPrefixes) {
         if (funcName.starts_with(prefix)) return true;
@@ -295,6 +304,8 @@ AsmUnit AsmParser::parseObjdump(
     AsmFunction curFunc;
     bool inFunc = false;
     bool funcHasUserCode = false;
+    bool isMachO = false;
+    bool inStubSection = false;
     std::string curFile;
     int curLine = 0;
     bool curIsSystem = false;
@@ -314,18 +325,35 @@ AsmUnit AsmParser::parseObjdump(
     while (std::getline(iss, line)) {
         if (!line.empty() && line.back() == '\r') line.pop_back();
 
-        if (line.rfind("Disassembly of section ", 0) == 0) {
-            flushFunc();
+        if (!isMachO && asciiLower(line).find("file format mach-o") != std::string::npos) {
+            isMachO = true;
             continue;
         }
+
+        if (line.rfind("Disassembly of section ", 0) == 0) {
+            flushFunc();
+            if (line.find("__TEXT,") != std::string::npos) {
+                isMachO = true;
+            }
+            inStubSection = line.find("__TEXT,__stubs") != std::string::npos ||
+                            line.find("__TEXT,__stub_helper") != std::string::npos;
+            continue;
+        }
+
+        if (inStubSection) continue;
 
         std::string funcName;
         if (tryParseFuncHeader(line, funcName)) {
             flushFunc();
+            const std::string rawFuncName = funcName;
+            // Mach-O prepends a single '_' to C symbols (leaving '__' runtime internals intact).
+            if (isMachO && funcName.size() > 1 && funcName[0] == '_' && funcName[1] != '_') {
+                funcName.erase(0, 1);
+            }
             inFunc = true;
             curFunc.name = funcName;
-            // Filter obvious ELF / PE-COFF MinGW CRT and PLT wrappers early
-            if (isRuntimeWrapperFunction(funcName)) {
+            // Filter obvious ELF / PE-COFF MinGW / Mach-O CRT and stub wrappers early
+            if (isRuntimeWrapperFunction(rawFuncName) || isRuntimeWrapperFunction(funcName)) {
                 inFunc = false;
             }
             continue;

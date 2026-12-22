@@ -390,6 +390,43 @@ Disassembly of section .text:
     auto hitLine = AsmParser::findByLine(asmUnit, "/home/dev/demo.c", 2);
     assert(hitLine.size() == 2);
 
+    // 1b. AsmParser: Mach-O ARM64 leading-underscore stripping, stub section & SDK header filtering
+    const std::string rawMachO = R"(
+/tmp/cviz_bin: file format mach-o arm64
+
+Disassembly of section __TEXT,__text:
+
+0000000100000400 <_helper>:
+; /Applications/Xcode.app/Contents/Developer/SDKs/MacOSX.sdk/usr/include/stdio.h:10
+ 100000400:      nop
+; /Users/dev/demo.c:3
+ 100000404:      add w0, w0, #1
+ 100000408:      ret
+
+0000000100000410 <_main>:
+; /Users/dev/demo.c:7
+ 100000410:      bl 0x100000400 <_helper>
+; /Users/dev/demo.c:8
+ 100000414:      ret
+
+Disassembly of section __TEXT,__stubs:
+
+0000000100000500 <_printf>:
+; /Users/dev/demo.c:9
+ 100000500:      br x16
+)";
+    AsmUnit machUnit = AsmParser::parseObjdump(rawMachO, {"/Users/dev/demo.c"}, "-O0");
+    assert(machUnit.available);
+    assert(machUnit.functions.size() == 2);
+    assert(machUnit.functions[0].name == "helper");
+    assert(machUnit.functions[1].name == "main");
+    assert(machUnit.functions[0].instructions[0].line == 0);
+    assert(machUnit.functions[0].instructions[1].line == 3);
+    auto machAddr = AsmParser::findByAddress(machUnit, "0x100000404");
+    assert(machAddr.has_value() && machAddr->funcIdx == 0 && machAddr->insnIdx == 1);
+    auto machLine = AsmParser::findByLine(machUnit, "/Users/dev/demo.c", 7);
+    assert(machLine.size() == 1 && machLine[0].funcIdx == 1);
+
     // 2. StructXRay: computes internal + tail padding and optimal field reorder
     StructLayoutInfo badlyPacked;
     badlyPacked.name = "BadNode";

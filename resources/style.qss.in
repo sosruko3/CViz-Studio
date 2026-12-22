@@ -46,7 +46,7 @@ QLabel#MutedLabel {
 
 QLabel#AccentLabel {
   color: {{accent}};
-  font-family: "JetBrains Mono", "Fira Code", "Cascadia Mono", "Consolas", monospace;
+  font-family: "JetBrains Mono", "Fira Code", "SF Mono", "Menlo", "Cascadia Mono", "Consolas", monospace;
 }
 
 QPushButton, QToolButton {
@@ -427,7 +427,7 @@ QFrame#WingShell[dragging="true"] {
 
 QLabel#WingDragGrip {
   color: {{text2}};
-  font-family: "JetBrains Mono", "Cascadia Mono", "Consolas", monospace;
+  font-family: "JetBrains Mono", "SF Mono", "Menlo", "Cascadia Mono", "Consolas", monospace;
   font-size: 11px;
   font-weight: 700;
   border-radius: 3px;
@@ -487,7 +487,7 @@ QPushButton#WingNotch {
   border: 1px solid {{borderStrong}};
   border-radius: 6px;
   padding: 0px;
-  font-family: "JetBrains Mono", "Cascadia Mono", "Consolas", monospace;
+  font-family: "JetBrains Mono", "SF Mono", "Menlo", "Cascadia Mono", "Consolas", monospace;
   font-size: 10px;
   font-weight: 700;
 }
@@ -511,7 +511,7 @@ QPushButton#ConsoleToggleBar {
   border-radius: 4px;
   padding: 2px 8px;
   text-align: left;
-  font-family: "JetBrains Mono", "Cascadia Mono", "Consolas", monospace;
+  font-family: "JetBrains Mono", "SF Mono", "Menlo", "Cascadia Mono", "Consolas", monospace;
   font-size: 11px;
 }
 

@@ -37,7 +37,7 @@ QByteArray pickEditorMonoFontFamily() {
     // Scintilla's SCI_STYLESETFONT bypasses QFont::StyleHint fallback, so pick an installed
     // monospace family explicitly for stock Windows systems without JetBrains Mono.
     const QStringList installed = QFontDatabase::families();
-    for (const char* candidate : {"JetBrains Mono", "Cascadia Mono", "Consolas"}) {
+    for (const char* candidate : {"JetBrains Mono", "SF Mono", "Menlo", "Cascadia Mono", "Consolas"}) {
         const QString name = QString::fromLatin1(candidate);
         if (installed.contains(name, Qt::CaseInsensitive)) {
             return name.toUtf8();

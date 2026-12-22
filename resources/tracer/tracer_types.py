@@ -3,21 +3,13 @@
 import gdb
 import json
 
-MAX_ARRAY_LEN = 64
-MAX_STRUCT_ARRAY_LEN = 32
-MAX_GRID_DIM = 16
-
-
-def norm_hex(val):
-    try:
-        if isinstance(val, str):
-            s = val.strip().lower()
-            if s.startswith("0x"):
-                s = s[2:]
-            return hex(int(s, 16))
-        return hex(int(val))
-    except (ValueError, TypeError):
-        return ""
+from tracer_common import (
+    MAX_ARRAY_LEN,
+    MAX_GRID_DIM,
+    MAX_STRUCT_ARRAY_LEN,
+    is_stl_namespace,
+    norm_hex,
+)
 
 
 def strip_type(t):
@@ -32,18 +24,6 @@ def type_full_name(t):
         return (t.name or t.tag or "").strip()
     except gdb.error:
         return ""
-
-
-def is_stl_namespace(name):
-    if not name:
-        return False
-    return (
-        name.startswith("std::")
-        or name.startswith("struct std::")
-        or name.startswith("class std::")
-        or name.startswith("__gnu_cxx::")
-        or name.startswith("__1::")
-    )
 
 
 def is_stl_type(t):

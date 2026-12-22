@@ -7,6 +7,9 @@
 #if defined(__unix__) || defined(__APPLE__)
 #include <fcntl.h>
 #include <unistd.h>
+#if defined(__APPLE__)
+#include <dlfcn.h>
+#endif
 #elif defined(_WIN32)
 #include <windows.h>
 #endif
@@ -109,6 +112,15 @@ void log_cpp_free(void* ptr) noexcept {
         write_all_win32(h, buf, static_cast<std::size_t>(n < static_cast<int>(sizeof(buf)) ? n : static_cast<int>(sizeof(buf)) - 1));
     }
 }
+#elif defined(__APPLE__)
+    /* Exact Mach-O image check via dladdr (libSystem) avoids fragile ASLR distance assumptions. */
+    Dl_info selfInfo{};
+    Dl_info callerInfo{};
+    if (!dladdr(reinterpret_cast<const void*>(&is_user_executable_caller), &selfInfo))
+        return false;
+    if (!dladdr(callerAddr, &callerInfo))
+        return false;
+    return selfInfo.dli_fbase != nullptr && selfInfo.dli_fbase == callerInfo.dli_fbase;
 #else
 void log_cpp_alloc(void*, std::size_t) noexcept {}
 void log_cpp_free(void*) noexcept {}
@@ -127,6 +139,15 @@ bool is_user_executable_caller(const void* callerAddr) noexcept {
     if (!GetModuleHandleExW(flags, reinterpret_cast<LPCWSTR>(callerAddr), &callerMod))
         return false;
     return selfMod == callerMod;
+#elif defined(__APPLE__)
+    /* Exact Mach-O image check via dladdr (libSystem) avoids fragile ASLR distance assumptions. */
+    Dl_info selfInfo{};
+    Dl_info callerInfo{};
+    if (!dladdr(reinterpret_cast<const void*>(&is_user_executable_caller), &selfInfo))
+        return false;
+    if (!dladdr(callerAddr, &callerInfo))
+        return false;
+    return selfInfo.dli_fbase != nullptr && selfInfo.dli_fbase == callerInfo.dli_fbase;
 #else
     const std::uintptr_t self = reinterpret_cast<std::uintptr_t>(&is_user_executable_caller);
     const std::uintptr_t ret = reinterpret_cast<std::uintptr_t>(callerAddr);

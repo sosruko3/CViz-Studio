@@ -1,5 +1,6 @@
 #include "backend/AppPaths.hpp"
 #include "backend/GdbPythonTracer.hpp"
+#include "backend/LldbPythonTracer.hpp"
 #include "backend/ThemeManager.hpp"
 #include "backend/TraceController.hpp"
 #include "backend/WorkspaceManager.hpp"
@@ -63,6 +64,7 @@ int main(int argc, char* argv[]) {
     const QString themesDir = root + "/themes";
     const QString qssTpl = root + "/resources/style.qss.in";
     const QString gdbScript = root + "/resources/tracer/gdb_tracer.py";
+    const QString lldbScript = root + "/resources/tracer/lldb_tracer.py";
     const QString unbufHeader = root + "/resources/tracer/unbuf.h";
     const QString cppMemhook = root + "/resources/tracer/cviz_cpp_memhook.cpp";
     const QString templatesDir = root + "/resources/templates";
@@ -79,7 +81,11 @@ int main(int argc, char* argv[]) {
     cviz::ThemeManager themeMgr(themesDir, qssTpl);
     cviz::WorkspaceManager workspaceMgr(workspaceDir, templatesDir);
 
+#ifdef Q_OS_MACOS
+    auto tracer = std::make_unique<cviz::LldbPythonTracer>(lldbScript, unbufHeader, cppMemhook, workspaceDir);
+#else
     auto tracer = std::make_unique<cviz::GdbPythonTracer>(gdbScript, unbufHeader, cppMemhook, workspaceDir);
+#endif
     cviz::TraceController traceCtrl(std::move(tracer));
 
     cviz::MainWindow win(&themeMgr, &workspaceMgr, &traceCtrl);
