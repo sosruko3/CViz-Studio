@@ -84,3 +84,64 @@ cviz-studio
 - **Development checkout runs** (`./build/cviz-studio` or `./build-debug/cviz-studio`) use `<repo>/workspace` directly.
 - **Installed or portable tarball runs** store user sketches and `world.json` in **`~/.local/share/cviz-studio/workspace`** (respecting `$XDG_DATA_HOME`), seeding a starter `bst_demo.c` on first run.
 - Override the workspace location anytime via `--workspace <dir>` or `CVIZ_WORKSPACE=<dir>`.
+
+---
+
+## Windows Support (MSYS2 UCRT64)
+
+CViz Studio supports **Windows `x86_64`** via **MSYS2 UCRT64 (MinGW-w64)**, reusing the existing `GdbPythonTracer` + `gdb_tracer.py` backend with DWARF-4 debug info (`x86-64` Intel PE/COFF disassembly and Win64 ABI register labels `rcx`/`rdx`/`r8`/`r9`).
+
+> **Why MSYS2 UCRT64?** It ships `clang`/`gcc`, Python-enabled `gdb`, `llvm-objdump`, Qt 6, and QScintilla for Qt 6 without requiring an MSVC/CodeView rewrite.
+
+### 1. Prerequisites (MSYS2 UCRT64)
+
+Install [MSYS2](https://www.msys2.org/) and open the **MSYS2 UCRT64** shell:
+```bash
+pacman -Syu
+pacman -S --needed \
+  mingw-w64-ucrt-x86_64-cmake \
+  mingw-w64-ucrt-x86_64-ninja \
+  mingw-w64-ucrt-x86_64-toolchain \
+  mingw-w64-ucrt-x86_64-clang \
+  mingw-w64-ucrt-x86_64-llvm \
+  mingw-w64-ucrt-x86_64-gdb \
+  mingw-w64-ucrt-x86_64-qt6-base \
+  mingw-w64-ucrt-x86_64-qt6-svg \
+  mingw-w64-ucrt-x86_64-qscintilla-qt6 \
+  mingw-w64-ucrt-x86_64-python
+```
+
+### 2. Building from Source
+
+From the **MSYS2 UCRT64** shell:
+```bash
+git clone <repo-url> cviz-studio
+cd cviz-studio
+./build.sh --release
+./build/cviz-studio.exe
+```
+
+To build and run tests in debug mode (sanitizers are Linux/Unix-only under MinGW):
+```bash
+./build.sh --debug --no-sanitizers --test
+```
+
+To build the runtime-only portable `.zip` (`dist/cviz-studio-windows-x86_64.zip`):
+```bash
+bash ./scripts/package-windows-portable.sh
+```
+
+### 3. Portable `.zip` Runtime Requirements
+
+The release archive `cviz-studio-windows-x86_64.zip` bundles `cviz-studio.exe`, Qt 6 / QScintilla / MinGW runtime DLLs (pure CPU rasterization — no OpenGL dependency), and read-only assets. It does **not** bundle a compiler or debugger toolchain.
+
+To compile and step-trace user C/C++ code from the extracted `.zip`:
+1. Ensure MSYS2 UCRT64's **`clang`/`clang++`** (or `gcc`/`g++`), **`gdb`** (Python-enabled), and **`llvm-objdump`** (or `objdump`) are installed.
+2. Add **`C:\msys64\ucrt64\bin`** to your Windows `PATH` (User or System environment variables), then launch `cviz-studio.exe`.
+
+> **CLI Note:** `cviz-studio.exe` is built as a GUI subsystem binary (`WIN32_EXECUTABLE ON`) so double-clicking does not pop up a console window. Redirect stdout (e.g., `cviz-studio.exe --help > out.txt`) if inspecting CLI output from `cmd.exe` or PowerShell.
+
+### 4. Windows Settings & Workspace Locations
+
+- **Settings (INI, zero Registry keys):** `%APPDATA%\cviz-studio\cviz-studio.ini`
+- **Workspace (portable / extracted runs):** `%LOCALAPPDATA%\cviz-studio\workspace` (override anytime via `--workspace <dir>` or `CVIZ_WORKSPACE=<dir>`)

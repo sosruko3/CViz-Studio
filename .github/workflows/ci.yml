@@ -48,3 +48,52 @@ jobs:
 
       - name: Verify prefix install
         run: cmake --install build-ci --prefix /tmp/cviz-install-ci
+
+  windows:
+    name: Windows (UCRT64 x86_64)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up MSYS2 UCRT64
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          cache: true
+          install: >-
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-toolchain
+            mingw-w64-ucrt-x86_64-clang
+            mingw-w64-ucrt-x86_64-llvm
+            mingw-w64-ucrt-x86_64-gdb
+            mingw-w64-ucrt-x86_64-qt6-base
+            mingw-w64-ucrt-x86_64-qt6-svg
+            mingw-w64-ucrt-x86_64-qscintilla-qt6
+            mingw-w64-ucrt-x86_64-python
+
+      - name: Configure (RelWithDebInfo)
+        run: |
+          cmake -S . -B build-ci -G Ninja \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DCVIZ_ENABLE_SANITIZERS=OFF
+
+      - name: Build app & tests
+        run: cmake --build build-ci --target cviz-studio core_tests layout_tests -j"$(nproc)"
+
+      - name: Run unit & layout tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: ctest --test-dir build-ci --output-on-failure
+
+      - name: Verify prefix install
+        run: |
+          # Convert RUNNER_TEMP to forward-slash path so CMake never sees Windows backslash escapes.
+          INSTALL_PREFIX="$(cygpath -m "$RUNNER_TEMP")/cviz-install-ci"
+          cmake --install build-ci --prefix "$INSTALL_PREFIX"

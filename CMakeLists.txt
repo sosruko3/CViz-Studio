@@ -70,7 +70,8 @@ else()
   if(CVIZ_NATIVE_OPT)
     target_compile_options(cviz_build_options INTERFACE $<$<CONFIG:Release>:-march=native>)
   endif()
-  if(UNIX AND NOT APPLE)
+  # MinGW GCC/Clang uses GNU ld, so enable --gc-sections alongside -ffunction-sections/-fdata-sections.
+  if((UNIX AND NOT APPLE) OR MINGW)
     target_link_options(cviz_build_options INTERFACE $<$<CONFIG:Release>:-Wl,--gc-sections>)
   elseif(APPLE)
     target_link_options(cviz_build_options INTERFACE $<$<CONFIG:Release>:-Wl,-dead_strip>)
@@ -216,6 +217,9 @@ add_library(cviz_ui STATIC
 target_include_directories(cviz_ui PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_link_libraries(cviz_ui PUBLIC cviz_backend Qt6::Widgets QScintilla::Qt6 PRIVATE Qt6::Svg cviz_build_options)
 
+# Normalize to forward slashes so C++ string literals never get backslash escapes on Windows shells.
+file(TO_CMAKE_PATH "${CMAKE_CURRENT_SOURCE_DIR}" _cviz_src_dir)
+
 add_executable(cviz-studio
   src/main.cpp
   src/ui/MainWindow.hpp
@@ -225,10 +229,12 @@ add_executable(cviz-studio
 )
 target_link_libraries(cviz-studio PRIVATE cviz_ui cviz_build_options)
 target_compile_definitions(cviz-studio PRIVATE
-  CVIZ_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
+  CVIZ_SOURCE_DIR="${_cviz_src_dir}"
 )
 if(WIN32)
   target_sources(cviz-studio PRIVATE resources/cviz-studio.rc)
+  # Suppress the console popup on double-click (-mwindows); CLI --help output requires redirection.
+  set_target_properties(cviz-studio PROPERTIES WIN32_EXECUTABLE ON)
 endif()
 if(UNIX AND NOT APPLE AND CVIZ_PORTABLE_RPATH)
   set_target_properties(cviz-studio PROPERTIES
@@ -272,7 +278,7 @@ add_test(NAME core_tests COMMAND core_tests)
 add_executable(layout_tests tests/layout_tests.cpp)
 target_link_libraries(layout_tests PRIVATE cviz_ui cviz_build_options)
 target_compile_definitions(layout_tests PRIVATE
-  CVIZ_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
+  CVIZ_SOURCE_DIR="${_cviz_src_dir}"
 )
 add_test(NAME layout_tests COMMAND layout_tests)
 set_tests_properties(layout_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
@@ -281,12 +287,12 @@ set_tests_properties(layout_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscr
 add_executable(stress_bench tests/stress_bench.cpp)
 target_link_libraries(stress_bench PRIVATE cviz_ui cviz_build_options)
 target_compile_definitions(stress_bench PRIVATE
-  CVIZ_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
+  CVIZ_SOURCE_DIR="${_cviz_src_dir}"
 )
 
 # Offscreen visual theme snapshot generator (QT_QPA_PLATFORM=offscreen ./build/theme_snapshots <out_dir>)
 add_executable(theme_snapshots tests/theme_snapshots.cpp)
 target_link_libraries(theme_snapshots PRIVATE cviz_ui cviz_build_options)
 target_compile_definitions(theme_snapshots PRIVATE
-  CVIZ_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
+  CVIZ_SOURCE_DIR="${_cviz_src_dir}"
 )

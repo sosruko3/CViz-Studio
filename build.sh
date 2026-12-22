@@ -141,13 +141,20 @@ if [[ ${RUN_TESTS} -eq 1 ]]; then
   ctest --test-dir "${BUILD_DIR}" --output-on-failure
 fi
 
-echo "==> Done: ${BUILD_DIR}/cviz-studio"
+APP_BIN="cviz-studio"
+case "$(uname -s)" in
+  MINGW*|MSYS*)
+    APP_BIN="cviz-studio.exe"
+    ;;
+esac
+
+echo "==> Done: ${BUILD_DIR}/${APP_BIN}"
 
 if [[ ${RUN_APP} -eq 1 ]]; then
-  echo "==> Launching cviz-studio..."
+  echo "==> Launching ${APP_BIN}..."
   if [[ "${SANITIZERS}" == "ON" || ( "${SANITIZERS}" == "AUTO" && "${BUILD_TYPE}" == "Debug" ) ]]; then
     # Qt/fontconfig/Mesa libs can trigger LSan noise on shutdown; keep ASan+UBSan active.
     export ASAN_OPTIONS="${ASAN_OPTIONS:-detect_leaks=0}"
   fi
-  exec "${BUILD_DIR}/cviz-studio"
+  exec "${BUILD_DIR}/${APP_BIN}"
 fi

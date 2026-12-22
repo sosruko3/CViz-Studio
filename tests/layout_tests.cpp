@@ -1,6 +1,7 @@
 #include "backend/AppPaths.hpp"
 #include "backend/CompilerRunner.hpp"
 #include "backend/StarterTemplates.hpp"
+#include "backend/WorkspaceManager.hpp"
 #include "core/TimelineChapterAnalyzer.hpp"
 #include "ui/AppSettingsStore.hpp"
 #include "ui/AsmDock.hpp"
@@ -1561,13 +1562,113 @@ void testArm64DocksAndLinuxPortability() {
     }
     CompilerRunner runner(QStringLiteral(CVIZ_SOURCE_DIR) + "/resources/tracer/unbuf.h", {});
     std::stop_source stopSrc;
+#ifdef Q_OS_WIN
+    const QString binPath = rootDir.filePath("smoke_bin.exe");
+#else
     const QString binPath = rootDir.filePath("smoke_bin");
+#endif
     const CompileOutcome comp = runner.compile({srcPath}, rootDir.path(), binPath, LangStandard::C17, 5000, stopSrc.get_token());
     CHECK(comp.ok);
     const AsmUnit hostAsm = runner.disassembleBinary(binPath, {srcPath}, QStringLiteral("-O0"));
     CHECK(hostAsm.available);
     CHECK(hostAsm.arch == CompilerRunner::hostArch());
     CHECK(!hostAsm.functions.empty());
+}
+
+void testWindowsCompatibility() {
+    // 1) CompilerRunner::parseDiagnostics() with Windows drive paths & CRLF line endings
+    const QString winStderr = QStringLiteral(
+        "C:\\proj\\main.c:12:5: error: expected ';' before 'return'\r\n"
+        "C:/proj/main.c:3:1: fatal error: missing.h: No such file or directory\r\n"
+        "C:\\proj\\main.c:7:2: warning: unused variable 'x'\r\n"
+    );
+    const auto diags = CompilerRunner::parseDiagnostics(winStderr);
+    CHECK(diags.size() == 2);
+    CHECK(diags[0].line == 12);
+    CHECK(diags[0].col == 5);
+    CHECK(diags[0].message == "expected ';' before 'return'");
+    CHECK(diags[0].file.find("main.c") != std::string::npos);
+    CHECK(diags[1].line == 3);
+    CHECK(diags[1].col == 1);
+    CHECK(diags[1].message == "missing.h: No such file or directory");
+    CHECK(diags[1].file.find("main.c") != std::string::npos);
+
+    // 2) WorkspaceManager::resolveSafePath() (via createTargetFromTemplate) rejects Windows reserved names
+    QTemporaryDir tmpWs;
+    CHECK(tmpWs.isValid());
+    WorkspaceManager ws(tmpWs.path(), QStringLiteral(CVIZ_SOURCE_DIR) + "/resources/templates");
+    const std::vector<QString> reservedNames = {"CON", "nul.c", "COM1.cpp", "aux", "lpt9.c"};
+    for (const QString& badName : reservedNames) {
+        QString created;
+        QString err;
+        const bool ok = ws.createTargetFromTemplate(badName, "blank_c", &created, &err);
+        CHECK(!ok);
+        CHECK(created.isEmpty());
+        CHECK(!err.isEmpty());
+    }
+    // Dots-only "proj" name must be rejected.
+    {
+        QString created;
+        QString err;
+        CHECK(!ws.createTargetFromTemplate("...", "multi_proj", &created, &err));
+        CHECK(created.isEmpty());
+    }
+    // NOTE: trailing-dot "proj" name ("foo.") is currently stripped to "foo" per #11
+    // rather than rejected; verify created path has no trailing dot.
+    {
+        QString created;
+        QString err;
+        const bool ok = ws.createTargetFromTemplate("foo.", "multi_proj", &created, &err);
+        CHECK(ok);
+        CHECK(!created.endsWith('.'));
+        CHECK(QFileInfo(created).fileName() == "foo");
+    }
+
+    // 3) RegistersDock::setTargetAbi("win64") vs "sysv"
+    RegistersDock regDock;
+    TraceStep x64Step;
+    x64Step.step = 1;
+    x64Step.line = 10;
+    x64Step.file = "/tmp/demo.c";
+    x64Step.func = "fn";
+    x64Step.registers = {
+        {"rip", "0x401000"},
+        {"rcx", "0x1"},
+        {"rdx", "0x2"},
+        {"r8",  "0x3"},
+        {"r9",  "0x4"},
+        {"rdi", "0x5"},
+        {"rsi", "0x6"},
+    };
+    auto findRegNote = [&regDock](const QString& name) -> QString {
+        auto* tbl = regDock.findChild<QTableWidget*>();
+        CHECK(tbl != nullptr);
+        for (int r = 0; r < tbl->rowCount(); ++r) {
+            if (tbl->item(r, 0) && tbl->item(r, 0)->text() == name) {
+                return tbl->item(r, 2) ? tbl->item(r, 2)->text() : QString();
+            }
+        }
+        CHECK(false);
+        return QString();
+    };
+
+    regDock.setTargetAbi("win64");
+    regDock.renderStep(&x64Step, nullptr);
+    CHECK(findRegNote("rcx") == "Arg 1 (Win64 ABI)");
+    CHECK(findRegNote("rdx") == "Arg 2 (Win64 ABI)");
+    CHECK(findRegNote("r8")  == "Arg 3 (Win64 ABI)");
+    CHECK(findRegNote("r9")  == "Arg 4 (Win64 ABI)");
+    CHECK(!findRegNote("rdi").contains("SysV"));
+    CHECK(!findRegNote("rsi").contains("SysV"));
+
+    regDock.setTargetAbi("sysv");
+    regDock.renderStep(&x64Step, nullptr);
+    CHECK(findRegNote("rdi") == "Arg 1 (SysV ABI)");
+    CHECK(findRegNote("rsi") == "Arg 2 (SysV ABI)");
+    CHECK(findRegNote("rdx") == "Arg 3 (SysV ABI)");
+    CHECK(findRegNote("rcx") == "Arg 4 (SysV ABI)");
+    CHECK(!findRegNote("r8").contains("Win64"));
+    CHECK(!findRegNote("r9").contains("Win64"));
 }
 
 } // namespace
@@ -1593,6 +1694,7 @@ int main(int argc, char** argv) {
     testSvgIconFactory();
     testZoomInAutoFocusIsland();
     testArm64DocksAndLinuxPortability();
+    testWindowsCompatibility();
     std::printf("All layout_tests passed!\n");
     return 0;
 }

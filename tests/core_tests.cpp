@@ -704,6 +704,101 @@ insert():
     assert(byPc->funcIdx == 0 && byPc->insnIdx == 5);
 }
 
+void testPeCoffObjdumpParsing() {
+    const std::string peObjdump = R"(
+cviz_bin.exe:     file format pei-x86-64
+
+Disassembly of section .text:
+
+0000000140001000 <mainCRTStartup>:
+C:\msys64\ucrt64\include\stdio.h:42
+   140001000:   sub    rsp, 0x28
+   140001004:   call   140001450 <main>
+
+0000000140001100 <__main>:
+   140001100:   ret
+
+0000000140001120 <___chkstk_ms>:
+   140001120:   ret
+
+0000000140001140 <__mingw_init>:
+   140001140:   ret
+
+0000000140001200 <unrelatedHelper>:
+C:\other\demo.c:20
+   140001200:   mov    eax, 0x1
+   140001205:   ret
+
+0000000140001450 <main>:
+main():
+C:\Users\Dev\demo.c:12
+   140001450:   push   rbp
+   140001451:   mov    rbp, rsp
+C:\dir\file.c:12:5
+C:/users/dev/demo.c:13 (discriminator 1)
+   140001454:   mov    ecx, 0x1
+C:\msys64\ucrt64\include\stdio.h:42
+   140001459:   call   140002000 <puts>
+C:\Program Files (x86)\App\demo.c:14
+   14000145e:   mov    eax, 0x0
+C:\other\demo.c:20
+   140001463:   nop
+   140001464:   pop    rbp
+   140001465:   ret
+)";
+
+    const AsmUnit unit = AsmParser::parseObjdump(
+        peObjdump,
+        {R"(C:\Users\Dev\demo.c)", R"(C:\Program Files (x86)\App\demo.c)"},
+        "-O0"
+    );
+    assert(unit.available);
+    // All 4 MinGW CRT wrappers and unrelatedHelper (C:\other\demo.c:20) must be skipped.
+    assert(unit.functions.size() == 1);
+    const AsmFunction& mainFn = unit.functions[0];
+    assert(mainFn.name == "main");
+    assert(mainFn.instructions.size() == 8);
+
+    // Ensure "C:\dir\file.c:12:5" was NOT parsed as a fake instruction at 0xc.
+    assert(!AsmParser::findByAddress(unit, "0xc").has_value());
+    for (const auto& insn : mainFn.instructions) {
+        assert(insn.addrHex != "0xc");
+    }
+
+    assert(mainFn.instructions[0].addrHex == "0x140001450");
+    assert(mainFn.instructions[0].line == 12);
+    assert(mainFn.instructions[2].addrHex == "0x140001454");
+    assert(mainFn.instructions[2].line == 13);
+
+    // System header line inside main() must be cleared out.
+    assert(mainFn.instructions[3].addrHex == "0x140001459");
+    assert(mainFn.instructions[3].file.empty());
+    assert(mainFn.instructions[3].line == 0);
+
+    // Path containing "(x86)" must survive trailing-annotation stripping.
+    assert(mainFn.instructions[4].addrHex == "0x14000145e");
+    assert(mainFn.instructions[4].line == 14);
+    assert(mainFn.instructions[4].file == "C:/Program Files (x86)/App/demo.c");
+
+    // Case-insensitive & mixed-slash lookup.
+    const auto hit12 = AsmParser::findByLine(unit, "c:/users/dev/demo.c", 12);
+    assert(hit12.size() == 2);
+    assert(hit12[0].funcIdx == 0 && hit12[0].insnIdx == 0);
+    assert(hit12[1].funcIdx == 0 && hit12[1].insnIdx == 1);
+
+    const auto hit13 = AsmParser::findByLine(unit, R"(C:\USERS\DEV\DEMO.C)", 13);
+    assert(hit13.size() == 1);
+    assert(hit13[0].insnIdx == 2);
+
+    const auto hit14 = AsmParser::findByLine(unit, "c:/program files (x86)/app/demo.c", 14);
+    assert(hit14.size() == 1);
+    assert(hit14[0].insnIdx == 4);
+
+    // Unrelated parent directory sharing basename must NOT match.
+    const auto hitOther = AsmParser::findByLine(unit, R"(C:\Users\Dev\demo.c)", 20);
+    assert(hitOther.empty());
+}
+
 } // namespace
 
 int main() {
@@ -718,6 +813,7 @@ int main() {
     testTimelineChapterAnalyzer();
     testIslandPlacementEngine();
     testArm64ObjdumpParsing();
+    testPeCoffObjdumpParsing();
     std::cout << "All core_tests passed!\n";
     return 0;
 }

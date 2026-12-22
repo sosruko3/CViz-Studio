@@ -54,10 +54,113 @@ jobs:
           path: dist/cviz-studio-linux-*.tar.gz
           if-no-files-found: error
 
+  package-windows:
+    name: Package Windows (UCRT64 x86_64)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up MSYS2 UCRT64
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          cache: true
+          install: >-
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-toolchain
+            mingw-w64-ucrt-x86_64-clang
+            mingw-w64-ucrt-x86_64-llvm
+            mingw-w64-ucrt-x86_64-gdb
+            mingw-w64-ucrt-x86_64-qt6-base
+            mingw-w64-ucrt-x86_64-qt6-svg
+            mingw-w64-ucrt-x86_64-qscintilla-qt6
+            mingw-w64-ucrt-x86_64-python
+
+      - name: Build & verify tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          cmake -S . -B build-portable -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCVIZ_ENABLE_SANITIZERS=OFF \
+            -DCVIZ_NATIVE_OPT=OFF
+          cmake --build build-portable --target cviz-studio core_tests layout_tests -j"$(nproc)"
+          ctest --test-dir build-portable --output-on-failure
+
+      - name: Create portable zip
+        run: bash ./scripts/package-windows-portable.sh --binary build-portable/cviz-studio.exe
+
+      - name: Verify packaged zip has no missing non-Windows DLLs (clean PATH)
+        run: |
+          # Extract the actual .zip and inspect every PE binary's static DLL imports via objdump
+          # with /ucrt64/bin stripped from PATH, guaranteeing zero silent host-DLL leakage.
+          CHECK_DIR="$(cygpath -m "$RUNNER_TEMP")/cviz-clean-check"
+          rm -rf "$CHECK_DIR"
+          python3 -m zipfile -e dist/cviz-studio-windows-x86_64.zip "$CHECK_DIR"
+          PYTHON="$(command -v python3)"
+          OBJDUMP="$(cygpath -m "$(command -v objdump)")"
+          PATH="/c/Windows/System32:/c/Windows" "$PYTHON" - "$CHECK_DIR/cviz-studio-windows-x86_64" "$OBJDUMP" <<'PYEOF'
+          import pathlib
+          import re
+          import subprocess
+          import sys
+
+          root = pathlib.Path(sys.argv[1]).resolve()
+          objdump = sys.argv[2]
+
+          # Collect bundled DLLs (case-insensitive) plus Windows system directories.
+          available = {p.name.lower() for p in root.glob("*.dll")}
+          win_sys = set()
+          for sys_dir in ("C:/Windows/System32", "C:/Windows/SysWOW64", "C:/Windows"):
+              dp = pathlib.Path(sys_dir)
+              if dp.is_dir():
+                  for p in dp.glob("*.dll"):
+                      win_sys.add(p.name.lower())
+
+          targets = [root / "cviz-studio.exe"] + sorted(
+              p for p in root.rglob("*.dll") if p.parent != root
+          ) + sorted(root.glob("*.dll"))
+
+          dll_re = re.compile(r"^\s*DLL Name:\s*(.+?)\s*$", re.IGNORECASE)
+          missing = []
+          for target in targets:
+              proc = subprocess.run([objdump, "-p", str(target)], capture_output=True, text=True, check=True)
+              for line in proc.stdout.splitlines():
+                  m = dll_re.match(line)
+                  if not m:
+                      continue
+                  dep = m.group(1)
+                  dep_l = dep.lower()
+                  if dep_l.startswith(("api-ms-win-", "ext-ms-win-")):
+                      continue
+                  if dep_l not in available and dep_l not in win_sys:
+                      missing.append((target.relative_to(root).as_posix(), dep))
+
+          if missing:
+              for src, dep in missing:
+                  print(f"MISSING DLL: {src} requires {dep}", file=sys.stderr)
+              sys.exit(1)
+          print(f"Clean-PATH PE import check passed across {len(targets)} binaries.")
+          PYEOF
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: cviz-studio-windows-x86_64
+          path: dist/cviz-studio-windows-*.zip
+          if-no-files-found: error
+
   publish-release:
     name: Publish GitHub Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [package-linux]
+    needs: [package-linux, package-windows]
     runs-on: ubuntu-24.04
 
     steps:
