@@ -14,20 +14,20 @@ TraceController::~TraceController() {
     bgQueue_.clear();
     activeRequestId_.fetch_add(1);
     o2RequestId_.fetch_add(1);
+    workerStop_.request_stop();
     if (worker_.joinable()) {
-        worker_.request_stop();
         worker_.join();
     }
+    o2WorkerStop_.request_stop();
     if (o2Worker_.joinable()) {
-        o2Worker_.request_stop();
         o2Worker_.join();
     }
 }
 
 void TraceController::startTrace(const TraceRequest& req) {
     const uint64_t reqId = activeRequestId_.fetch_add(1) + 1;
+    workerStop_.request_stop();
     if (worker_.joinable()) {
-        worker_.request_stop();
         worker_.join();
     }
 
@@ -35,7 +35,9 @@ void TraceController::startTrace(const TraceRequest& req) {
     runningForeground_.store(true);
     emit traceStarted(QString::fromStdString(req.filePath));
 
-    worker_ = std::jthread([this, req, reqId](std::stop_token stop) {
+    workerStop_ = StopSource{};
+    const StopToken stop = workerStop_.get_token();
+    worker_ = std::thread([this, req, reqId, stop]() {
         TraceResult res = tracer_->trace(req, stop);
         QMetaObject::invokeMethod(
             this,
@@ -81,13 +83,15 @@ void TraceController::pumpNextBackground() {
     bgQueue_.pop_front();
 
     const uint64_t reqId = activeRequestId_.fetch_add(1) + 1;
+    workerStop_.request_stop();
     if (worker_.joinable()) {
-        worker_.request_stop();
         worker_.join();
     }
 
     runningBackground_.store(true);
-    worker_ = std::jthread([this, job, reqId](std::stop_token stop) {
+    workerStop_ = StopSource{};
+    const StopToken stop = workerStop_.get_token();
+    worker_ = std::thread([this, job, reqId, stop]() {
         TraceResult res = tracer_->trace(job.req, stop);
         QMetaObject::invokeMethod(
             this,
@@ -109,8 +113,8 @@ void TraceController::pumpNextBackground() {
 void TraceController::cancel() {
     if (!runningForeground_.load() && !runningBackground_.load()) return;
     activeRequestId_.fetch_add(1);
+    workerStop_.request_stop();
     if (worker_.joinable()) {
-        worker_.request_stop();
         worker_.join();
     }
     const bool wasFg = runningForeground_.exchange(false);
@@ -130,12 +134,14 @@ void TraceController::requestO2Asm(
     }
 
     const uint64_t reqId = o2RequestId_.fetch_add(1) + 1;
+    o2WorkerStop_.request_stop();
     if (o2Worker_.joinable()) {
-        o2Worker_.request_stop();
         o2Worker_.join();
     }
 
-    o2Worker_ = std::jthread([this, reqId, sourceHash, targetPath, standard](std::stop_token stop) {
+    o2WorkerStop_ = StopSource{};
+    const StopToken stop = o2WorkerStop_.get_token();
+    o2Worker_ = std::thread([this, reqId, sourceHash, targetPath, standard, stop]() {
         AsmUnit unit;
         unit.optLevel = "-O2";
 

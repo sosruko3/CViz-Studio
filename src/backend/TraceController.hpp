@@ -48,11 +48,13 @@ private:
     std::atomic<bool> runningForeground_{false};
     std::atomic<bool> runningBackground_{false};
     std::deque<BgJob> bgQueue_;
-    std::jthread worker_;
+    std::thread worker_;
+    StopSource workerStop_;
 
     std::atomic<uint64_t> o2RequestId_{0};
     QMap<QString, AsmUnit> o2Cache_;
-    std::jthread o2Worker_;
+    std::thread o2Worker_;
+    StopSource o2WorkerStop_;
 };
 
 } // namespace cviz

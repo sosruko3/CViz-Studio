@@ -16,7 +16,7 @@ public:
         QString workspaceRoot
     );
 
-    TraceResult trace(const TraceRequest& req, std::stop_token stop) override;
+    TraceResult trace(const TraceRequest& req, StopToken stop) override;
 
 private:
     QString gdbScriptPath_;

@@ -22,7 +22,7 @@ GdbPythonTracer::GdbPythonTracer(
       compiler_(std::move(unbufHeaderPath), std::move(cppMemhookPath)),
       workspaceRoot_(std::move(workspaceRoot)) {}
 
-TraceResult GdbPythonTracer::trace(const TraceRequest& req, std::stop_token stop) {
+TraceResult GdbPythonTracer::trace(const TraceRequest& req, StopToken stop) {
     TraceResult result;
     const QString targetPath = QFileInfo(QString::fromStdString(req.filePath)).absoluteFilePath();
     const bool isProjectDir = QFileInfo(targetPath).isDir();

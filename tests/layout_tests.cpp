@@ -1564,7 +1564,7 @@ void testArm64DocksAndLinuxPortability() {
         f.write("int add_two(int a, int b) { return a + b; }\nint main(void) { return add_two(1, 2) - 3; }\n");
     }
     CompilerRunner runner(QStringLiteral(CVIZ_SOURCE_DIR) + "/resources/tracer/unbuf.h", {});
-    std::stop_source stopSrc;
+    StopSource stopSrc;
 #ifdef Q_OS_WIN
     const QString binPath = rootDir.filePath("smoke_bin.exe");
 #else
@@ -1738,7 +1738,7 @@ void testEndToEndCppStlTrace() {
     req.maxNodes = 32;
     req.timeoutMs = 15000;
 
-    std::stop_source stopSrc;
+    StopSource stopSrc;
     const TraceResult res = tracer.trace(req, stopSrc.get_token());
     CHECK(!res.compileError.has_value());
     CHECK(!res.steps.empty());

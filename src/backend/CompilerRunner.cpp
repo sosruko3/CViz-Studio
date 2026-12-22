@@ -159,7 +159,7 @@ CompileOutcome CompilerRunner::compile(
     const QString& outputBinaryPath,
     LangStandard standard,
     int timeoutMs,
-    std::stop_token stop,
+    StopToken stop,
     const QString& optFlag,
     bool withTracerHooks
 ) const {
