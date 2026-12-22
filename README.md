@@ -87,15 +87,17 @@ cviz-studio
 
 ---
 
-## Windows Support (MSYS2 UCRT64)
+## Windows Support (MSYS2 UCRT64 & CLANGARM64)
 
-CViz Studio supports **Windows `x86_64`** via **MSYS2 UCRT64 (MinGW-w64)**, reusing the existing `GdbPythonTracer` + `gdb_tracer.py` backend with DWARF-4 debug info (`x86-64` Intel PE/COFF disassembly and Win64 ABI register labels `rcx`/`rdx`/`r8`/`r9`).
+CViz Studio supports **Windows `x86_64`** (via **MSYS2 UCRT64**) and **Windows `ARM64`** (via **MSYS2 CLANGARM64**), reusing the existing `GdbPythonTracer` + `gdb_tracer.py` backend with DWARF-4 debug info (`x86-64` Intel PE/COFF disassembly + Win64 ABI labels on `x86_64`; native `ARM64` disassembly + `aapcs64` registers + LLVM `libc++` STL extraction on `ARM64`).
 
-> **Why MSYS2 UCRT64?** It ships `clang`/`gcc`, Python-enabled `gdb`, `llvm-objdump`, Qt 6, and QScintilla for Qt 6 without requiring an MSVC/CodeView rewrite.
+> **Why MSYS2?** Both `UCRT64` and `CLANGARM64` ship `clang`, Python-enabled `gdb`, `llvm-objdump`, Qt 6, and QScintilla for Qt 6 without requiring an MSVC/CodeView rewrite.
 
-### 1. Prerequisites (MSYS2 UCRT64)
+### 1. Prerequisites (MSYS2)
 
-Install [MSYS2](https://www.msys2.org/) and open the **MSYS2 UCRT64** shell:
+Install [MSYS2](https://www.msys2.org/) and open the matching shell (**MSYS2 UCRT64** on `x86_64`, or **MSYS2 CLANGARM64** on `ARM64`):
+
+**Windows `x86_64` (MSYS2 UCRT64):**
 ```bash
 pacman -Syu
 pacman -S --needed \
@@ -109,6 +111,22 @@ pacman -S --needed \
   mingw-w64-ucrt-x86_64-qt6-svg \
   mingw-w64-ucrt-x86_64-qscintilla-qt6 \
   mingw-w64-ucrt-x86_64-python
+```
+
+**Windows `ARM64` (MSYS2 CLANGARM64):**
+```bash
+pacman -Syu
+pacman -S --needed \
+  mingw-w64-clang-aarch64-cmake \
+  mingw-w64-clang-aarch64-ninja \
+  mingw-w64-clang-aarch64-toolchain \
+  mingw-w64-clang-aarch64-clang \
+  mingw-w64-clang-aarch64-llvm \
+  mingw-w64-clang-aarch64-gdb \
+  mingw-w64-clang-aarch64-qt6-base \
+  mingw-w64-clang-aarch64-qt6-svg \
+  mingw-w64-clang-aarch64-qscintilla-qt6 \
+  mingw-w64-clang-aarch64-python
 ```
 
 ### 2. Building from Source
@@ -126,18 +144,18 @@ To build and run tests in debug mode (sanitizers are Linux/Unix-only under MinGW
 ./build.sh --debug --no-sanitizers --test
 ```
 
-To build the runtime-only portable `.zip` (`dist/cviz-studio-windows-x86_64.zip`):
+To build the runtime-only portable `.zip` (`dist/cviz-studio-windows-x86_64.zip` or `dist/cviz-studio-windows-arm64.zip`):
 ```bash
 bash ./scripts/package-windows-portable.sh
 ```
 
 ### 3. Portable `.zip` Runtime Requirements
 
-The release archive `cviz-studio-windows-x86_64.zip` bundles `cviz-studio.exe`, Qt 6 / QScintilla / MinGW runtime DLLs (pure CPU rasterization — no OpenGL dependency), and read-only assets. It does **not** bundle a compiler or debugger toolchain.
+The release archive (`cviz-studio-windows-x86_64.zip` / `cviz-studio-windows-arm64.zip`) bundles `cviz-studio.exe`, Qt 6 / QScintilla / MinGW runtime DLLs (pure CPU rasterization — no OpenGL dependency), and read-only assets. It does **not** bundle a compiler or debugger toolchain.
 
 To compile and step-trace user C/C++ code from the extracted `.zip`:
-1. Ensure MSYS2 UCRT64's **`clang`/`clang++`** (or `gcc`/`g++`), **`gdb`** (Python-enabled), and **`llvm-objdump`** (or `objdump`) are installed.
-2. Add **`C:\msys64\ucrt64\bin`** to your Windows `PATH` (User or System environment variables), then launch `cviz-studio.exe`.
+1. Ensure MSYS2's **`clang`/`clang++`** (or `gcc`/`g++`), **`gdb`** (Python-enabled), and **`llvm-objdump`** (or `objdump`) are installed in your matching environment (`UCRT64` or `CLANGARM64`).
+2. Add **`C:\msys64\ucrt64\bin`** (on `x86_64`) or **`C:\msys64\clangarm64\bin`** (on `ARM64`) to your Windows `PATH` (User or System environment variables), then launch `cviz-studio.exe`.
 
 > **CLI Note:** `cviz-studio.exe` is built as a GUI subsystem binary (`WIN32_EXECUTABLE ON`) so double-clicking does not pop up a console window. Redirect stdout (e.g., `cviz-studio.exe --help > out.txt`) if inspecting CLI output from `cmd.exe` or PowerShell.
 

@@ -55,8 +55,20 @@ jobs:
           if-no-files-found: error
 
   package-windows:
-    name: Package Windows (UCRT64 x86_64)
-    runs-on: windows-latest
+    name: Package Windows (${{ matrix.msystem }} ${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: windows-latest
+            msystem: UCRT64
+            pkg_prefix: mingw-w64-ucrt-x86_64
+          - arch: arm64
+            runner: windows-11-arm
+            msystem: CLANGARM64
+            pkg_prefix: mingw-w64-clang-aarch64
     defaults:
       run:
         shell: msys2 {0}
@@ -65,23 +77,23 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Set up MSYS2 UCRT64
+      - name: Set up MSYS2 ${{ matrix.msystem }}
         uses: msys2/setup-msys2@v2
         with:
-          msystem: UCRT64
+          msystem: ${{ matrix.msystem }}
           update: true
           cache: true
           install: >-
-            mingw-w64-ucrt-x86_64-cmake
-            mingw-w64-ucrt-x86_64-ninja
-            mingw-w64-ucrt-x86_64-toolchain
-            mingw-w64-ucrt-x86_64-clang
-            mingw-w64-ucrt-x86_64-llvm
-            mingw-w64-ucrt-x86_64-gdb
-            mingw-w64-ucrt-x86_64-qt6-base
-            mingw-w64-ucrt-x86_64-qt6-svg
-            mingw-w64-ucrt-x86_64-qscintilla-qt6
-            mingw-w64-ucrt-x86_64-python
+            ${{ matrix.pkg_prefix }}-cmake
+            ${{ matrix.pkg_prefix }}-ninja
+            ${{ matrix.pkg_prefix }}-toolchain
+            ${{ matrix.pkg_prefix }}-clang
+            ${{ matrix.pkg_prefix }}-llvm
+            ${{ matrix.pkg_prefix }}-gdb
+            ${{ matrix.pkg_prefix }}-qt6-base
+            ${{ matrix.pkg_prefix }}-qt6-svg
+            ${{ matrix.pkg_prefix }}-qscintilla-qt6
+            ${{ matrix.pkg_prefix }}-python
 
       - name: Build & verify tests
         env:
@@ -100,13 +112,15 @@ jobs:
       - name: Verify packaged zip has no missing non-Windows DLLs (clean PATH)
         run: |
           # Extract the actual .zip and inspect every PE binary's static DLL imports via objdump
-          # with /ucrt64/bin stripped from PATH, guaranteeing zero silent host-DLL leakage.
+          # with MSYS2 bin stripped from PATH, guaranteeing zero silent host-DLL leakage.
+          PKG_DIR="cviz-studio-windows-${{ matrix.arch }}"
           CHECK_DIR="$(cygpath -m "$RUNNER_TEMP")/cviz-clean-check"
           rm -rf "$CHECK_DIR"
-          python3 -m zipfile -e dist/cviz-studio-windows-x86_64.zip "$CHECK_DIR"
+          python3 -m zipfile -e "dist/${PKG_DIR}.zip" "$CHECK_DIR"
           PYTHON="$(command -v python3)"
-          OBJDUMP="$(cygpath -m "$(command -v objdump)")"
-          PATH="/c/Windows/System32:/c/Windows" "$PYTHON" - "$CHECK_DIR/cviz-studio-windows-x86_64" "$OBJDUMP" <<'PYEOF'
+          OBJDUMP_BIN="$(command -v objdump || command -v llvm-objdump)"
+          OBJDUMP="$(cygpath -m "$OBJDUMP_BIN")"
+          PATH="/c/Windows/System32:/c/Windows" "$PYTHON" - "$CHECK_DIR/${PKG_DIR}" "$OBJDUMP" <<'PYEOF'
           import pathlib
           import re
           import subprocess
@@ -153,7 +167,7 @@ jobs:
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: cviz-studio-windows-x86_64
+          name: cviz-studio-windows-${{ matrix.arch }}
           path: dist/cviz-studio-windows-*.zip
           if-no-files-found: error
 

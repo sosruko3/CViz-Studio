@@ -105,12 +105,91 @@ def is_primitive_scalar_type(t):
     )
 
 
-def extract_stl_string(val):
+def _get_libcxx_string_rep(val):
+    # LLVM 19+ stores __rep_ directly; older libc++ wraps it in __compressed_pair (__r_.__value_ / __first_).
+    for path in (("__rep_",), ("__r_", "__value_"), ("__r_", "__first_")):
+        cur = val
+        ok = True
+        for key in path:
+            try:
+                cur = cur[key]
+            except Exception:
+                ok = False
+                break
+        if ok:
+            return cur
+    return None
+
+
+def _extract_libcxx_string(val):
+    """Extract LLVM libc++ std::string (both SSO short inline and long heap layouts)."""
+    rep = _get_libcxx_string_rep(val)
+    if rep is None:
+        return None
     try:
-        impl = val["_M_dataplus"]["_M_p"]
-        return json.dumps(impl.string(encoding="utf-8", errors="replace", length=48))
+        s_rep = rep["__s"]
+        l_rep = rep["__l"]
+    except Exception:
+        return None
+
+    # LLVM 15+ exposes explicit __is_long_ and 7-bit __size_ bitfields on __short;
+    # older libc++ ABI v1 packs the long flag into bit 0 of an 8-bit __size_.
+    has_is_long = False
+    is_long = False
+    try:
+        is_long = bool(int(s_rep["__is_long_"]))
+        has_is_long = True
     except Exception:
         pass
+
+    if not has_is_long:
+        try:
+            raw_sz = int(s_rep["__size_"]) & 0xFF
+            is_long = bool(raw_sz & 1)
+        except Exception:
+            return None
+
+    if is_long:
+        try:
+            data_ptr = l_rep["__data_"]
+            addr = int(data_ptr)
+            if addr < 0x1000:
+                return None
+            length = min(max(0, int(l_rep["__size_"])), 48)
+            if length == 0:
+                return json.dumps("")
+            return json.dumps(data_ptr.string(encoding="utf-8", errors="replace", length=length))
+        except Exception:
+            return None
+
+    try:
+        raw_sz = int(s_rep["__size_"]) & 0xFF
+        short_len = raw_sz if has_is_long else (raw_sz >> 1)
+        length = min(max(0, short_len), 22)
+        if length == 0:
+            return json.dumps("")
+        return json.dumps(s_rep["__data_"].string(encoding="utf-8", errors="replace", length=length))
+    except Exception:
+        return None
+
+
+def extract_stl_string(val):
+    # libstdc++ keeps a single _M_dataplus._M_p pointer for both SSO and heap strings.
+    try:
+        impl = val["_M_dataplus"]["_M_p"]
+        addr = int(impl)
+        if addr >= 0x1000:
+            raw_len = int(val["_M_string_length"])
+            if 0 <= raw_len <= 10_000_000:
+                if raw_len == 0:
+                    return json.dumps("")
+                s = impl.string(encoding="utf-8", errors="replace", length=min(raw_len, 48))
+                return json.dumps(s.split("\x00", 1)[0])
+    except Exception:
+        pass
+    libcxx = _extract_libcxx_string(val)
+    if libcxx is not None:
+        return libcxx
     try:
         s = str(val)
         if len(s) > 64:
@@ -163,11 +242,25 @@ def extract_struct_element_fields(elem_val):
     return fields
 
 
-def extract_stl_vector(val):
+def _resolve_vector_bounds(val):
+    # libstdc++ (GCC / Linux / Windows UCRT64)
     try:
         impl = val["_M_impl"]
-        start_ptr = impl["_M_start"]
-        finish_ptr = impl["_M_finish"]
+        return impl["_M_start"], impl["_M_finish"]
+    except Exception:
+        pass
+    # libc++ (LLVM / Windows CLANGARM64 / macOS)
+    try:
+        return val["__begin_"], val["__end_"]
+    except Exception:
+        return None, None
+
+
+def extract_stl_vector(val):
+    try:
+        start_ptr, finish_ptr = _resolve_vector_bounds(val)
+        if start_ptr is None or finish_ptr is None:
+            return None, None
         s_addr = int(start_ptr)
         f_addr = int(finish_ptr)
         if s_addr < 0x1000 or f_addr < s_addr:
@@ -253,7 +346,7 @@ def format_scalar(val):
             target = strip_type(t.target())
             if is_char_type(target):
                 try:
-                    s = val.string(encoding="utf-8", errors="replace", length=48)
+                    s = val.string(encoding="utf-8", errors="replace", length=48).split("\x00", 1)[0]
                     return json.dumps(s)
                 except gdb.error:
                     return hex(addr)
@@ -285,7 +378,7 @@ def format_scalar(val):
             length = max(0, high - low + 1)
             if is_char_type(elem_t):
                 try:
-                    s = val.string(encoding="utf-8", errors="replace", length=min(length, 48))
+                    s = val.string(encoding="utf-8", errors="replace", length=min(length, 48)).split("\x00", 1)[0]
                     return json.dumps(s)
                 except gdb.error:
                     pass

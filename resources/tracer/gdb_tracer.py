@@ -274,6 +274,7 @@ def main():
             "*/ucrt64/include/*",
             "*/mingw*/include/*",
             "*/clang64/include/*",
+            "*/clangarm64/include/*",
             "*/include/c++/*",
             "*/lib/gcc/*",
             "*/lib/clang/*",

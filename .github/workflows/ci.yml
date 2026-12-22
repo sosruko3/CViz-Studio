@@ -50,8 +50,20 @@ jobs:
         run: cmake --install build-ci --prefix /tmp/cviz-install-ci
 
   windows:
-    name: Windows (UCRT64 x86_64)
-    runs-on: windows-latest
+    name: Windows (${{ matrix.msystem }} ${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: windows-latest
+            msystem: UCRT64
+            pkg_prefix: mingw-w64-ucrt-x86_64
+          - arch: arm64
+            runner: windows-11-arm
+            msystem: CLANGARM64
+            pkg_prefix: mingw-w64-clang-aarch64
     defaults:
       run:
         shell: msys2 {0}
@@ -60,23 +72,23 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Set up MSYS2 UCRT64
+      - name: Set up MSYS2 ${{ matrix.msystem }}
         uses: msys2/setup-msys2@v2
         with:
-          msystem: UCRT64
+          msystem: ${{ matrix.msystem }}
           update: true
           cache: true
           install: >-
-            mingw-w64-ucrt-x86_64-cmake
-            mingw-w64-ucrt-x86_64-ninja
-            mingw-w64-ucrt-x86_64-toolchain
-            mingw-w64-ucrt-x86_64-clang
-            mingw-w64-ucrt-x86_64-llvm
-            mingw-w64-ucrt-x86_64-gdb
-            mingw-w64-ucrt-x86_64-qt6-base
-            mingw-w64-ucrt-x86_64-qt6-svg
-            mingw-w64-ucrt-x86_64-qscintilla-qt6
-            mingw-w64-ucrt-x86_64-python
+            ${{ matrix.pkg_prefix }}-cmake
+            ${{ matrix.pkg_prefix }}-ninja
+            ${{ matrix.pkg_prefix }}-toolchain
+            ${{ matrix.pkg_prefix }}-clang
+            ${{ matrix.pkg_prefix }}-llvm
+            ${{ matrix.pkg_prefix }}-gdb
+            ${{ matrix.pkg_prefix }}-qt6-base
+            ${{ matrix.pkg_prefix }}-qt6-svg
+            ${{ matrix.pkg_prefix }}-qscintilla-qt6
+            ${{ matrix.pkg_prefix }}-python
 
       - name: Configure (RelWithDebInfo)
         run: |

@@ -1,5 +1,6 @@
 #include "backend/AppPaths.hpp"
 #include "backend/CompilerRunner.hpp"
+#include "backend/GdbPythonTracer.hpp"
 #include "backend/StarterTemplates.hpp"
 #include "backend/WorkspaceManager.hpp"
 #include "core/TimelineChapterAnalyzer.hpp"
@@ -32,6 +33,7 @@
 #include <QNativeGestureEvent>
 #include <QPointingDevice>
 #include <QScrollBar>
+#include <QStandardPaths>
 #include <QTableWidget>
 #include <QTemporaryDir>
 #include <QTimer>
@@ -1671,6 +1673,95 @@ void testWindowsCompatibility() {
     CHECK(!findRegNote("r9").contains("Win64"));
 }
 
+void testEndToEndCppStlTrace() {
+    const QString gdbExe = QStandardPaths::findExecutable("gdb");
+    const bool hasCpp = !QStandardPaths::findExecutable("clang++").isEmpty() ||
+                        !QStandardPaths::findExecutable("g++").isEmpty();
+    if (gdbExe.isEmpty() || !hasCpp) {
+        return;
+    }
+
+    QTemporaryDir tmpDir;
+    CHECK(tmpDir.isValid());
+    const QString srcPath = tmpDir.filePath("stl_smoke.cpp");
+    {
+        QFile f(srcPath);
+        CHECK(f.open(QIODevice::WriteOnly));
+        f.write(
+            "#include <memory>\n"
+            "#include <string>\n"
+            "#include <vector>\n"
+            "struct StlNode {\n"
+            "    int val;\n"
+            "    StlNode* next;\n"
+            "};\n"
+            "int main() {\n"
+            "    std::vector<int> nums = {10, 20, 30};\n"
+            "    std::string s_short = \"hello\";\n"
+            "    std::string s_long = \"long_heap_string_for_sso_test_12345\";\n"
+            "    auto root = std::make_unique<StlNode>(StlNode{42, nullptr});\n"
+            "    int done = static_cast<int>(nums.size()) + root->val;\n"
+            "    return done - 45;\n"
+            "}\n"
+        );
+    }
+
+    const QString root = QStringLiteral(CVIZ_SOURCE_DIR);
+    GdbPythonTracer tracer(
+        root + "/resources/tracer/gdb_tracer.py",
+        root + "/resources/tracer/unbuf.h",
+        root + "/resources/tracer/cviz_cpp_memhook.cpp",
+        tmpDir.path()
+    );
+
+    TraceRequest req;
+    req.filePath = srcPath.toStdString();
+    req.standard = LangStandard::Cpp20;
+    req.maxSteps = 120;
+    req.maxNodes = 32;
+    req.timeoutMs = 15000;
+
+    std::stop_source stopSrc;
+    const TraceResult res = tracer.trace(req, stopSrc.get_token());
+    CHECK(!res.compileError.has_value());
+    CHECK(!res.steps.empty());
+    CHECK(res.arch == CompilerRunner::hostArch());
+
+    // Verify vector, short/long std::string (libstdc++ or libc++), and unique_ptr graph node extraction.
+    bool sawVector = false;
+    bool sawShortStr = false;
+    bool sawLongStr = false;
+    bool sawNode = false;
+    for (const auto& st : res.steps) {
+        for (const auto& arr : st.arrays) {
+            if (arr.name == "nums" && arr.values == std::vector<std::string>{"10", "20", "30"}) {
+                sawVector = true;
+            }
+        }
+        if (!st.stack.empty()) {
+            const auto& locs = st.stack.front().locals;
+            if (auto it = locs.find("s_short"); it != locs.end() && it->second == "\"hello\"") {
+                sawShortStr = true;
+            }
+            if (auto it = locs.find("s_long"); it != locs.end() &&
+                it->second == "\"long_heap_string_for_sso_test_12345\"") {
+                sawLongStr = true;
+            }
+        }
+        for (const auto& [addr, node] : st.graph.nodes) {
+            (void)addr;
+            if (node.type.find("StlNode") != std::string::npos &&
+                node.findField("val") == std::optional<std::string>("42")) {
+                sawNode = true;
+            }
+        }
+    }
+    CHECK(sawVector);
+    CHECK(sawShortStr);
+    CHECK(sawLongStr);
+    CHECK(sawNode);
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -1695,6 +1786,7 @@ int main(int argc, char** argv) {
     testZoomInAutoFocusIsland();
     testArm64DocksAndLinuxPortability();
     testWindowsCompatibility();
+    testEndToEndCppStlTrace();
     std::printf("All layout_tests passed!\n");
     return 0;
 }

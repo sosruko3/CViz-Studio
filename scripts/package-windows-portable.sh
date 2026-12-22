@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# Package a runtime-only portable Windows x86_64 archive (run inside MSYS2 UCRT64 bash):
-#   dist/cviz-studio-windows-x86_64.zip
+# Package a runtime-only portable Windows archive (run inside MSYS2 UCRT64 or CLANGARM64 bash):
+#   dist/cviz-studio-windows-x86_64.zip   (UCRT64)
+#   dist/cviz-studio-windows-arm64.zip    (CLANGARM64)
 #
 # Bundles CViz Studio, Qt6/QScintilla/MinGW runtime DLLs, and read-only assets.
 # Does NOT bundle the MSYS2 compiler/debugger toolchain; end users need MSYS2 UCRT64
-# (clang/gcc, gdb, llvm-objdump) on PATH to compile and trace user code.
+# or CLANGARM64 (clang/gcc, gdb, llvm-objdump) on PATH to compile and trace user code.
 #
 # Usage:
 #   bash ./scripts/package-windows-portable.sh                     # builds Release and packages
@@ -70,7 +71,7 @@ fi
 
 if ! command -v windeployqt6 >/dev/null 2>&1; then
   echo "Error: 'windeployqt6' not found in PATH." >&2
-  echo "       Run this script inside MSYS2 UCRT64 with mingw-w64-ucrt-x86_64-qt6-base installed." >&2
+  echo "       Run this script inside MSYS2 UCRT64 or CLANGARM64 with qt6-base installed." >&2
   exit 1
 fi
 
@@ -84,7 +85,15 @@ if ! command -v python3 >/dev/null 2>&1; then
   exit 1
 fi
 
-PKG_NAME="cviz-studio-windows-x86_64"
+# Resolve active MSYS2 subsystem prefix (/ucrt64 or /clangarm64) and output arch name.
+MSYS_PREFIX="${MSYSTEM_PREFIX:-/ucrt64}"
+MSYS_PREFIX_LOWER="$(tr '[:upper:]' '[:lower:]' <<< "${MSYS_PREFIX}")"
+case "${MSYSTEM:-UCRT64}" in
+  CLANGARM64) ARCH="arm64" ;;
+  *) ARCH="x86_64" ;;
+esac
+
+PKG_NAME="cviz-studio-windows-${ARCH}"
 STAGE_DIR="${OUT_DIR}/${PKG_NAME}"
 rm -rf "${STAGE_DIR}"
 mkdir -p "${STAGE_DIR}/resources"
@@ -126,10 +135,10 @@ is_windows_system_entry() {
 }
 
 # windeployqt6 only deploys Qt's own graph and often misses MSYS2 transitive DLLs
-# (qscintilla2_qt6.dll, libgcc_s_seh-1.dll, libstdc++-6.dll, libicu*, libharfbuzz*, etc.).
+# (qscintilla2_qt6.dll, libgcc_s_seh-1.dll/libstdc++-6.dll or libc++.dll/libunwind.dll, libicu*, etc.).
 declare -A VISITED_BIN=()
 
-copy_ucrt64_deps() {
+copy_msys_deps() {
   local target="$1"
   local target_key
   target_key="$(tr '[:upper:]' '[:lower:]' <<< "${target}")"
@@ -146,14 +155,14 @@ copy_ucrt64_deps() {
       if is_windows_system_entry "${lower_dep}"; then
         continue
       fi
-      [[ "${lower_dep}" == /ucrt64/* ]] || continue
+      [[ "${lower_dep}" == "${MSYS_PREFIX_LOWER}"/* ]] || continue
       [[ -f "${dep_path}" ]] || continue
       base_name="$(basename "${dep_path}")"
       if [[ ! -e "${STAGE_DIR}/${base_name}" ]]; then
         cp -L "${dep_path}" "${STAGE_DIR}/${base_name}"
         chmod 644 "${STAGE_DIR}/${base_name}"
       fi
-      copy_ucrt64_deps "${STAGE_DIR}/${base_name}"
+      copy_msys_deps "${STAGE_DIR}/${base_name}"
     elif [[ "${line}" =~ ^[[:space:]]*([^[:space:]].*)[[:space:]]+=\>[[:space:]]+not[[:space:]]+found$ ]]; then
       dll_name="${BASH_REMATCH[1]}"
       lower_dep="$(tr '[:upper:]' '[:lower:]' <<< "${dll_name}")"
@@ -166,15 +175,15 @@ copy_ucrt64_deps() {
   done < <(ldd "${target}" 2>/dev/null || true)
 }
 
-echo "==> Copying recursive /ucrt64/ DLL closure..."
-copy_ucrt64_deps "${STAGE_DIR}/cviz-studio.exe"
+echo "==> Copying recursive ${MSYS_PREFIX}/ DLL closure..."
+copy_msys_deps "${STAGE_DIR}/cviz-studio.exe"
 while IFS= read -r -d '' dll; do
-  copy_ucrt64_deps "${dll}"
+  copy_msys_deps "${dll}"
 done < <(find "${STAGE_DIR}" -mindepth 2 -name '*.dll' -print0)
 
-# Verify zero unresolved or /ucrt64-leaked dependencies when /ucrt64/bin is removed from PATH.
+# Verify zero unresolved or MSYS-prefix-leaked dependencies when ${MSYS_PREFIX}/bin is removed from PATH.
 # Keep /usr/bin on PATH so MSYS2's ldd executable itself can still launch.
-echo "==> Verifying staged DLL closure without /ucrt64/bin on PATH..."
+echo "==> Verifying staged DLL closure without ${MSYS_PREFIX}/bin on PATH..."
 VERIFY_PATH="${STAGE_DIR}:/c/Windows/System32:/c/Windows:/usr/bin"
 VERIFY_FAILED=0
 
@@ -197,7 +206,7 @@ verify_target() {
       if is_windows_system_entry "${lower_dep}"; then
         continue
       fi
-      if [[ "${lower_dep}" == /ucrt64/* ]]; then
+      if [[ "${lower_dep}" == "${MSYS_PREFIX_LOWER}"/* ]]; then
         echo "Error: '${dll_name}' required by ${target} still resolved to ${dep_path} instead of ${STAGE_DIR}" >&2
         VERIFY_FAILED=1
       fi
