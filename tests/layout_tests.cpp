@@ -1756,6 +1756,37 @@ void testEndToEndCppStlTrace() {
             }
         }
     }
+    if (!(sawVector && sawShortStr && sawLongStr && sawNode)) {
+        std::fprintf(stderr,
+                     "STL trace diagnostic: steps=%zu arch=%s abi=%s truncated=%d "
+                     "sawVector=%d sawShortStr=%d sawLongStr=%d sawNode=%d\n",
+                     res.steps.size(), res.arch.c_str(), res.abi.c_str(),
+                     res.truncated ? 1 : 0, sawVector ? 1 : 0, sawShortStr ? 1 : 0,
+                     sawLongStr ? 1 : 0, sawNode ? 1 : 0);
+        for (size_t i = 0; i < res.steps.size() && i < 12; ++i) {
+            const auto& st = res.steps[i];
+            std::fprintf(stderr, "  step[%zu] line=%d func=%s event=%s err='%s' arrays=[",
+                         i, st.line, st.func.c_str(), st.event.c_str(), st.errorMsg.c_str());
+            for (size_t ai = 0; ai < st.arrays.size(); ++ai) {
+                if (ai > 0) std::fprintf(stderr, ", ");
+                std::fprintf(stderr, "%s:[", st.arrays[ai].name.c_str());
+                for (size_t vi = 0; vi < st.arrays[ai].values.size(); ++vi) {
+                    if (vi > 0) std::fprintf(stderr, ",");
+                    std::fprintf(stderr, "%s", st.arrays[ai].values[vi].c_str());
+                }
+                std::fprintf(stderr, "]");
+            }
+            std::fprintf(stderr, "] nodes=%zu", st.graph.nodes.size());
+            if (!st.stack.empty()) {
+                std::fprintf(stderr, " locals={");
+                for (const auto& [k, v] : st.stack.front().locals) {
+                    std::fprintf(stderr, "%s=%s, ", k.c_str(), v.c_str());
+                }
+                std::fprintf(stderr, "}");
+            }
+            std::fprintf(stderr, "\n");
+        }
+    }
     CHECK(sawVector);
     CHECK(sawShortStr);
     CHECK(sawLongStr);

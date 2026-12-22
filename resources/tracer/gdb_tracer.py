@@ -272,10 +272,14 @@ def main():
         gdb.execute("skip -gfi /lib*", to_string=True)
         for skip_pat in (
             "*/ucrt64/include/*",
+            "*ucrt64*include*",
             "*/mingw*/include/*",
+            "*mingw*include*",
             "*/clang64/include/*",
             "*/clangarm64/include/*",
+            "*clangarm64*include*",
             "*/include/c++/*",
+            "*include*c++*",
             "*/lib/gcc/*",
             "*/lib/clang/*",
             '"*/Windows Kits/*"',
