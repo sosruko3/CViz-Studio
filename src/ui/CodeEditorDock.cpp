@@ -381,7 +381,8 @@ void CodeEditorDock::applyLensStyles() {
         editor_->SendScintilla(QsciScintillaBase::SCI_STYLESETBOLD, styleId, bold ? 1L : 0L);
         editor_->SendScintilla(QsciScintillaBase::SCI_STYLESETITALIC, styleId, italic ? 1L : 0L);
         editor_->SendScintilla(QsciScintillaBase::SCI_STYLESETSIZE, styleId, static_cast<long>(ptSize));
-        editor_->SendScintilla(QsciScintillaBase::SCI_STYLESETFONT, styleId, monoFamily.constData());
+        // Win64 LLP64 makes unsigned long (32-bit) distinct from uintptr_t (64-bit), causing ambiguity with QColor overload.
+        editor_->SendScintilla(QsciScintillaBase::SCI_STYLESETFONT, static_cast<uintptr_t>(styleId), monoFamily.constData());
     };
 
     // Margin 1 heat tiers (offset 140 => relative 0, 1, 2)

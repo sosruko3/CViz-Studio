@@ -58,12 +58,14 @@ std::string normalizeForCompare(std::string_view p) {
     return asciiLower(replaceBackslashes(p));
 }
 
+#ifndef _WIN32
 bool isWindowsDrivePath(std::string_view p) {
     return p.size() >= 3 &&
            std::isalpha(static_cast<unsigned char>(p[0])) != 0 &&
            p[1] == ':' &&
            (p[2] == '/' || p[2] == '\\');
 }
+#endif
 
 bool hasPathSuffixWithBoundary(std::string_view fullPath, std::string_view suffix) {
     if (suffix.empty() || fullPath.size() < suffix.size()) return false;
