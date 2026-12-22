@@ -12,6 +12,32 @@
 
 namespace cviz {
 
+namespace {
+
+void terminateProcessTree(QProcess& proc) {
+#ifdef Q_OS_WIN
+    // Terminate child driver/linker processes (clang/ld/lld) on timeout or cancel.
+    const qint64 pid = proc.processId();
+    if (pid > 0) {
+        QProcess killer;
+        killer.start(
+            QStringLiteral("taskkill"),
+            {QStringLiteral("/T"), QStringLiteral("/F"), QStringLiteral("/PID"), QString::number(pid)}
+        );
+        if (!killer.waitForFinished(1500)) {
+            killer.kill();
+            killer.waitForFinished(200);
+        }
+    }
+#endif
+    if (proc.state() != QProcess::NotRunning) {
+        proc.kill();
+    }
+    proc.waitForFinished(500);
+}
+
+} // namespace
+
 CompilerRunner::CompilerRunner(QString unbufHeaderPath, QString cppMemhookPath)
     : unbufHeaderPath_(std::move(unbufHeaderPath)),
       cppMemhookPath_(std::move(cppMemhookPath)) {}
@@ -163,8 +189,8 @@ CompileOutcome CompilerRunner::compile(
     if (compiler.isEmpty()) {
         CompileError err;
         err.raw = cpp
-            ? "Neither clang++ nor g++ found in PATH. Install clang or g++."
-            : "Neither clang nor gcc found in PATH. Install clang or gcc.";
+            ? "Neither clang++ nor g++ found in PATH. Install clang or g++ (on Windows MSYS2 UCRT64: 'pacman -S mingw-w64-ucrt-x86_64-clang' and add C:\\msys64\\ucrt64\\bin to PATH)."
+            : "Neither clang nor gcc found in PATH. Install clang or gcc (on Windows MSYS2 UCRT64: 'pacman -S mingw-w64-ucrt-x86_64-clang' and add C:\\msys64\\ucrt64\\bin to PATH).";
         err.errors = {{ "", 1, 1, err.raw }};
         res.error = std::move(err);
         return res;
@@ -214,14 +240,12 @@ CompileOutcome CompilerRunner::compile(
     timer.start();
     while (proc.state() != QProcess::NotRunning) {
         if (stop.stop_requested()) {
-            proc.kill();
-            proc.waitForFinished(500);
+            terminateProcessTree(proc);
             res.cancelled = true;
             return res;
         }
         if (timer.elapsed() > timeoutMs) {
-            proc.kill();
-            proc.waitForFinished(500);
+            terminateProcessTree(proc);
             CompileError err;
             err.raw = "Compilation timed out.";
             err.errors = {{ "", 1, 1, err.raw }};
@@ -276,7 +300,7 @@ AsmUnit CompilerRunner::disassembleBinary(
     } else {
         tool = QStandardPaths::findExecutable("objdump");
         if (tool.isEmpty()) {
-            empty.error = "Neither llvm-objdump nor objdump found in PATH (install binutils or llvm).";
+            empty.error = "Neither llvm-objdump nor objdump found in PATH (install binutils or llvm; on Windows MSYS2 UCRT64: 'pacman -S mingw-w64-ucrt-x86_64-llvm' and add C:\\msys64\\ucrt64\\bin to PATH).";
             return empty;
         }
         args = {"-d", "-l", "-C"};

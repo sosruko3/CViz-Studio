@@ -171,7 +171,7 @@ bool WorldManager::loadWorld(
         IslandRecord rec;
         rec.id = io.value("id").toString();
         rec.title = io.value("title").toString();
-        const QString relOrAbs = io.value("target").toString();
+        const QString relOrAbs = QDir::fromNativeSeparators(io.value("target").toString());
         const QString resolved = QFileInfo(relOrAbs).isAbsolute()
                                      ? relOrAbs
                                      : QFileInfo(wsDir.filePath(relOrAbs)).absoluteFilePath();

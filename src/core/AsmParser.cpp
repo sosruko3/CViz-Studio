@@ -1,9 +1,11 @@
 #include "core/AsmParser.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <filesystem>
 #include <sstream>
+#include <string_view>
 
 namespace fs = std::filesystem;
 
@@ -27,30 +29,135 @@ bool isHexStr(const std::string& s) {
     return true;
 }
 
-std::string normalizePath(const std::string& p) {
-    if (p.empty()) return "";
-    std::error_code ec;
-    fs::path canonical = fs::weakly_canonical(fs::path(p), ec);
-    if (!ec) return canonical.string();
-    return fs::path(p).lexically_normal().string();
+// Construct via u8string_view so UTF-8 paths aren't decoded via the Windows ANSI code page.
+fs::path utf8Path(std::string_view p) {
+    return fs::path(std::u8string_view(reinterpret_cast<const char8_t*>(p.data()), p.size()));
 }
 
-bool matchesUserFile(const std::string& file, const std::vector<std::string>& normUserFiles) {
-    if (file.empty()) return false;
-    if (file.find("unbuf.h") != std::string::npos ||
-        file.find("cviz_cpp_memhook") != std::string::npos ||
-        file.rfind("/usr/", 0) == 0 ||
-        file.rfind("/lib", 0) == 0) {
+std::string pathToUtf8(const fs::path& p) {
+    const std::u8string u8 = p.u8string();
+    return std::string(reinterpret_cast<const char*>(u8.data()), u8.size());
+}
+
+std::string replaceBackslashes(std::string_view s) {
+    std::string out(s);
+    std::replace(out.begin(), out.end(), '\\', '/');
+    return out;
+}
+
+std::string asciiLower(std::string_view s) {
+    std::string out;
+    out.reserve(s.size());
+    for (unsigned char c : s) {
+        out.push_back(static_cast<char>(std::tolower(c)));
+    }
+    return out;
+}
+
+std::string normalizeForCompare(std::string_view p) {
+    return asciiLower(replaceBackslashes(p));
+}
+
+bool isWindowsDrivePath(std::string_view p) {
+    return p.size() >= 3 &&
+           std::isalpha(static_cast<unsigned char>(p[0])) != 0 &&
+           p[1] == ':' &&
+           (p[2] == '/' || p[2] == '\\');
+}
+
+bool hasPathSuffixWithBoundary(std::string_view fullPath, std::string_view suffix) {
+    if (suffix.empty() || fullPath.size() < suffix.size()) return false;
+    if (!fullPath.ends_with(suffix)) return false;
+    if (fullPath.size() == suffix.size()) return true;
+    return fullPath[fullPath.size() - suffix.size() - 1] == '/';
+}
+
+bool isSystemHeaderPath(std::string_view file) {
+    const std::string norm = normalizeForCompare(file);
+    return norm.find("unbuf.h") != std::string::npos ||
+           norm.find("cviz_cpp_memhook") != std::string::npos ||
+           norm.rfind("/usr/", 0) == 0 ||
+           norm.rfind("/lib", 0) == 0 ||
+           norm.find("/ucrt64/") != std::string::npos ||
+           norm.find("/mingw64/") != std::string::npos ||
+           norm.find("/mingw32/") != std::string::npos ||
+           norm.find("/clang64/") != std::string::npos ||
+           norm.find("/clangarm64/") != std::string::npos ||
+           norm.find("windows kits") != std::string::npos ||
+           norm.find("microsoft visual studio") != std::string::npos;
+}
+
+bool isRuntimeWrapperFunction(std::string_view funcName) {
+    if (funcName.find("@plt") != std::string_view::npos) return true;
+    static constexpr std::array<std::string_view, 22> kExact = {
+        "_init",
+        "_fini",
+        "_start",
+        "mainCRTStartup",
+        "WinMainCRTStartup",
+        "__tmainCRTStartup",
+        "DllMainCRTStartup",
+        "__main",
+        "___chkstk_ms",
+        "__chkstk_ms",
+        "__pei386_runtime_relocator",
+        "_gnu_exception_handler",
+        "__report_error",
+        "do_pseudo_reloc",
+        "pre_c_init",
+        "pre_cpp_init",
+        "__gcc_register_frame",
+        "__gcc_deregister_frame",
+        "_CRT_INIT",
+        "__security_init_cookie",
+        "__C_specific_handler",
+        "atexit",
+    };
+    for (const std::string_view name : kExact) {
+        if (funcName == name) return true;
+    }
+    static constexpr std::array<std::string_view, 8> kPrefixes = {
+        "__libc",
+        "__do_global",
+        "_dl_",
+        "frame_dummy",
+        "register_tm",
+        "deregister_tm",
+        "__mingw_",
+        "_Unwind_",
+    };
+    for (const std::string_view prefix : kPrefixes) {
+        if (funcName.starts_with(prefix)) return true;
+    }
+    return false;
+}
+
+std::string normalizePath(const std::string& p) {
+    if (p.empty()) return "";
+    const std::string fwd = replaceBackslashes(p);
+#ifndef _WIN32
+    // Avoid prepending POSIX cwd onto Windows drive paths during cross-OS parsing tests.
+    if (isWindowsDrivePath(fwd)) {
+        return replaceBackslashes(pathToUtf8(utf8Path(fwd).lexically_normal()));
+    }
+#endif
+    std::error_code ec;
+    const fs::path input = utf8Path(fwd);
+    const fs::path canonical = fs::weakly_canonical(input, ec);
+    if (!ec) return replaceBackslashes(pathToUtf8(canonical));
+    return replaceBackslashes(pathToUtf8(input.lexically_normal()));
+}
+
+bool matchesUserFile(const std::string& file, const std::vector<std::string>& cmpUserFiles) {
+    if (file.empty() || isSystemHeaderPath(file)) {
         return false;
     }
-    const std::string nf = normalizePath(file);
-    const std::string base = fs::path(nf).filename().string();
-    for (const auto& uf : normUserFiles) {
+    const std::string nf = normalizeForCompare(normalizePath(file));
+    for (const auto& uf : cmpUserFiles) {
         if (nf == uf) return true;
-        if (!base.empty() && base == fs::path(uf).filename().string()) {
-            // Confirm same parent if relative matched
-            if (nf.size() <= uf.size() && uf.ends_with(base)) return true;
-            if (uf.ends_with(nf)) return true;
+        // Require a '/' boundary so unrelated parent directories with the same filename don't collide.
+        if (hasPathSuffixWithBoundary(uf, nf) || hasPathSuffixWithBoundary(nf, uf)) {
+            return true;
         }
     }
     return false;
@@ -59,10 +166,10 @@ bool matchesUserFile(const std::string& file, const std::vector<std::string>& no
 bool sameFilePath(const std::string& a, const std::string& b) {
     if (a == b) return true;
     if (a.empty() || b.empty()) return false;
-    const std::string na = normalizePath(a);
-    const std::string nb = normalizePath(b);
+    const std::string na = normalizeForCompare(normalizePath(a));
+    const std::string nb = normalizeForCompare(normalizePath(b));
     if (na == nb) return true;
-    return fs::path(na).filename() == fs::path(nb).filename();
+    return hasPathSuffixWithBoundary(na, nb) || hasPathSuffixWithBoundary(nb, na);
 }
 
 bool tryParseFuncHeader(const std::string& line, std::string& outFuncName) {
@@ -87,10 +194,11 @@ bool tryParseFileLineComment(const std::string& rawLine, std::string& outFile, i
     if (t.empty()) return false;
     if (t.ends_with("():")) return false;
 
-    // Strip optional trailing " (discriminator N)" or " (inlined by ...)"
-    const auto disc = t.find(" (");
-    if (disc != std::string::npos) {
-        t = trimCopy(t.substr(0, disc));
+    // Strip only trailing objdump annotations so paths like "C:\Program Files (x86)\...\foo.c:12" survive.
+    for (const std::string_view tag : {" (discriminator ", " (inlined by "}) {
+        if (const auto pos = t.rfind(tag); pos != std::string::npos) {
+            t = trimCopy(t.substr(0, pos));
+        }
     }
 
     const auto colon = t.rfind(':');
@@ -115,6 +223,9 @@ bool tryParseInstruction(const std::string& rawLine, std::string& outAddrHex, st
     if (colon == std::string::npos || colon == 0) return false;
     const std::string addrPart = t.substr(0, colon);
     if (!isHexStr(addrPart)) return false;
+    // objdump always emits whitespace after "<addr>:", preventing drive letters like "C:\dir\file.c:12:5"
+    // from being misparsed as a fake instruction at 0xc.
+    if (colon + 1 >= t.size() || !std::isspace(static_cast<unsigned char>(t[colon + 1]))) return false;
     std::string rest = trimCopy(t.substr(colon + 1));
     if (rest.empty()) return false;
     // Normalize tabs/multiple spaces inside instruction text to single spaces cleanly while keeping mnemonic alignment
@@ -170,10 +281,10 @@ AsmUnit AsmParser::parseObjdump(
     AsmUnit unit;
     unit.optLevel = optLevel;
 
-    std::vector<std::string> normUsers;
-    normUsers.reserve(userFiles.size());
+    std::vector<std::string> cmpUsers;
+    cmpUsers.reserve(userFiles.size());
     for (const auto& uf : userFiles) {
-        normUsers.push_back(normalizePath(uf));
+        cmpUsers.push_back(normalizeForCompare(normalizePath(uf)));
     }
 
     std::istringstream iss(rawOutput);
@@ -211,12 +322,8 @@ AsmUnit AsmParser::parseObjdump(
             flushFunc();
             inFunc = true;
             curFunc.name = funcName;
-            // Filter obvious CRT / PLT wrappers early
-            if (funcName.find("@plt") != std::string::npos ||
-                funcName == "_init" || funcName == "_fini" || funcName == "_start" ||
-                funcName.rfind("__libc", 0) == 0 || funcName.rfind("__do_global", 0) == 0 ||
-                funcName.rfind("_dl_", 0) == 0 || funcName.rfind("frame_dummy", 0) == 0 ||
-                funcName.rfind("register_tm", 0) == 0 || funcName.rfind("deregister_tm", 0) == 0) {
+            // Filter obvious ELF / PE-COFF MinGW CRT and PLT wrappers early
+            if (isRuntimeWrapperFunction(funcName)) {
                 inFunc = false;
             }
             continue;
@@ -227,15 +334,13 @@ AsmUnit AsmParser::parseObjdump(
         std::string annFile;
         int annLine = 0;
         if (tryParseFileLineComment(line, annFile, annLine)) {
-            if (matchesUserFile(annFile, normUsers)) {
+            if (matchesUserFile(annFile, cmpUsers)) {
                 curFile = normalizePath(annFile);
                 curLine = annLine;
                 curIsSystem = false;
                 funcHasUserCode = true;
             } else {
-                curIsSystem = (annFile.rfind("/usr/", 0) == 0 ||
-                               annFile.find("unbuf.h") != std::string::npos ||
-                               annFile.find("cviz_cpp_memhook") != std::string::npos);
+                curIsSystem = isSystemHeaderPath(annFile);
                 if (curIsSystem) {
                     curFile.clear();
                     curLine = 0;

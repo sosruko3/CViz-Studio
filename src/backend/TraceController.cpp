@@ -149,7 +149,11 @@ void TraceController::requestO2Asm(
         if (!tmpDir.isValid()) {
             unit.error = "Failed to create temp directory for -O2 disassembly.";
         } else {
-            const QString binPath = tmpDir.filePath("cviz_o2_bin");
+#ifdef Q_OS_WIN
+            const QString binPath = tmpDir.filePath(QStringLiteral("cviz_o2_bin.exe"));
+#else
+            const QString binPath = tmpDir.filePath(QStringLiteral("cviz_o2_bin"));
+#endif
             CompilerRunner runner({}, {});
             const CompileOutcome out = runner.compile(
                 compileSources,

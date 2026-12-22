@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <cctype>
+#include <filesystem>
 #include <fstream>
+#include <string_view>
 
 namespace cviz {
 
@@ -116,7 +118,11 @@ bool isLikelyPtrDeclPrefix(const std::string& s, size_t starIdx) {
 std::vector<std::string> loadFileLinesFromDisk(const std::string& path) {
     std::vector<std::string> out;
     if (path.empty()) return out;
-    std::ifstream ifs(path);
+    // Construct via u8string_view so non-ASCII UTF-8 paths don't hit the Windows ANSI code page.
+    const std::filesystem::path fsPath(
+        std::u8string_view(reinterpret_cast<const char8_t*>(path.data()), path.size())
+    );
+    std::ifstream ifs(fsPath);
     if (!ifs.is_open()) return out;
     std::string ln;
     while (std::getline(ifs, ln)) {

@@ -8,6 +8,33 @@
 
 namespace cviz {
 
+namespace {
+
+bool isWindowsReservedDeviceName(const QString& name) {
+    QString stem = name.section('.', 0, 0).trimmed();
+    while (stem.endsWith('.') || stem.endsWith(' ')) stem.chop(1);
+    const QString upper = stem.toUpper();
+    if (upper == QStringLiteral("CON") || upper == QStringLiteral("PRN") ||
+        upper == QStringLiteral("AUX") || upper == QStringLiteral("NUL")) {
+        return true;
+    }
+    return upper.size() == 4 &&
+           (upper.startsWith(QStringLiteral("COM")) || upper.startsWith(QStringLiteral("LPT"))) &&
+           upper[3] >= QLatin1Char('1') && upper[3] <= QLatin1Char('9');
+}
+
+// Normalize hash map keys so case differences on Windows don't trigger spurious external-edit alerts.
+QString hashKeyFor(const QString& path) {
+    const QString clean = QDir::cleanPath(QFileInfo(path).absoluteFilePath());
+#ifdef Q_OS_WIN
+    return clean.toLower();
+#else
+    return clean;
+#endif
+}
+
+} // namespace
+
 WorkspaceManager::WorkspaceManager(QString workspaceDir, QString templatesDir, QObject* parent)
     : QObject(parent)
     , workspaceDir_(QDir(workspaceDir).absolutePath())
@@ -75,8 +102,9 @@ QStringList WorkspaceManager::targetSourceFiles(const QString& targetPath) const
     QString mainFile;
     for (const QString& f : files) {
         const QString abs = dir.filePath(f);
+        const QString lowerName = f.toLower();
         if (QFileInfo(f).baseName().toLower() == "main" &&
-            (f.endsWith(".c") || f.endsWith(".cpp") || f.endsWith(".cc"))) {
+            (lowerName.endsWith(".c") || lowerName.endsWith(".cpp") || lowerName.endsWith(".cc"))) {
             mainFile = abs;
         } else {
             out.push_back(abs);
@@ -116,7 +144,7 @@ bool WorkspaceManager::setActiveTarget(const QString& absPath) {
 void WorkspaceManager::markCleanReload(const QString& absPath) {
     QFile f(absPath);
     if (f.open(QIODevice::ReadOnly)) {
-        knownHashes_[QFileInfo(absPath).absoluteFilePath()] = sha256(f.readAll());
+        knownHashes_[hashKeyFor(absPath)] = sha256(f.readAll());
     }
 }
 
@@ -129,7 +157,7 @@ QString WorkspaceManager::readFileContent(const QString& absPath) const {
 bool WorkspaceManager::saveFileAtomic(const QString& absPath, const QString& content, QString* errorOut) {
     const QString clean = QFileInfo(absPath).absoluteFilePath();
     const QByteArray bytes = content.toUtf8();
-    knownHashes_[clean] = sha256(bytes);
+    knownHashes_[hashKeyFor(clean)] = sha256(bytes);
 
     QSaveFile sf(clean);
     if (!sf.open(QIODevice::WriteOnly)) {
@@ -150,6 +178,10 @@ bool WorkspaceManager::saveFileAtomic(const QString& absPath, const QString& con
 
 QString WorkspaceManager::resolveSafePath(const QString& rawName, const QString& defaultExt) const {
     QString base = QFileInfo(rawName.trimmed()).fileName();
+    if (defaultExt == "proj") {
+        // Strip trailing dots/spaces before sanitizing so Windows-invalid names don't silently become "_".
+        while (base.endsWith('.') || base.endsWith(' ')) base.chop(1);
+    }
     QString safe;
     for (const QChar ch : base) {
         if (ch.isLetterOrNumber() || ch == '_' || ch == '-') {
@@ -161,13 +193,17 @@ QString WorkspaceManager::resolveSafePath(const QString& rawName, const QString&
         }
     }
     if (defaultExt == "proj") {
-        if (safe.isEmpty()) return {};
+        while (safe.endsWith('.') || safe.endsWith(' ')) safe.chop(1);
+        if (safe.isEmpty() || isWindowsReservedDeviceName(safe)) return {};
         return QDir(workspaceDir_).filePath(safe);
     }
-    if (!safe.endsWith(".c") && !safe.endsWith(".cpp") && !safe.endsWith(".cc") && !safe.endsWith(".cxx")) {
+    const QString lowerSafe = safe.toLower();
+    if (!lowerSafe.endsWith(".c") && !lowerSafe.endsWith(".cpp") &&
+        !lowerSafe.endsWith(".cc") && !lowerSafe.endsWith(".cxx")) {
         safe += defaultExt;
     }
-    if (safe.isEmpty() || safe == ".c" || safe == ".cpp" || safe.startsWith('.')) {
+    if (safe.isEmpty() || safe == ".c" || safe == ".cpp" || safe.startsWith('.') ||
+        isWindowsReservedDeviceName(safe)) {
         return {};
     }
     return QDir(workspaceDir_).filePath(safe);
@@ -241,8 +277,9 @@ void WorkspaceManager::onDebounceTimeout() {
         const QByteArray bytes = f.readAll();
         const QByteArray newHash = sha256(bytes);
         const QString clean = QFileInfo(sf).absoluteFilePath();
-        if (!knownHashes_.contains(clean) || knownHashes_[clean] != newHash) {
-            knownHashes_[clean] = newHash;
+        const QString key = hashKeyFor(clean);
+        if (!knownHashes_.contains(key) || knownHashes_[key] != newHash) {
+            knownHashes_[key] = newHash;
             emit fileModifiedExternally(clean, QString::fromUtf8(bytes));
         }
     }

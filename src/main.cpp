@@ -45,11 +45,20 @@ int main(int argc, char* argv[]) {
     );
     const QString iconPng = root + "/resources/icons/cviz-studio.png";
     const QString iconIco = root + "/resources/icons/cviz-studio.ico";
+#ifdef Q_OS_WIN
+    // Prefer multi-resolution .ico on Windows for crisp taskbar/Alt-Tab icons.
+    if (QFileInfo::exists(iconIco)) {
+        app.setWindowIcon(QIcon(iconIco));
+    } else if (QFileInfo::exists(iconPng)) {
+        app.setWindowIcon(QIcon(iconPng));
+    }
+#else
     if (QFileInfo::exists(iconPng)) {
         app.setWindowIcon(QIcon(iconPng));
     } else if (QFileInfo::exists(iconIco)) {
         app.setWindowIcon(QIcon(iconIco));
     }
+#endif
 
     const QString themesDir = root + "/themes";
     const QString qssTpl = root + "/resources/style.qss.in";

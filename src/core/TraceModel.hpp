@@ -266,6 +266,7 @@ struct TraceResult {
     std::map<std::string, StructLayoutInfo> structLayouts;
     AsmUnit asmO0;
     std::string arch; // canonical: "x86_64" | "arm64" | ""
+    std::string abi;  // canonical: "sysv" | "win64" | "aapcs64" | ""
     std::string sourceHash;
 };
 

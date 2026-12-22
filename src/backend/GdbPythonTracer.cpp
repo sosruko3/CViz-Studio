@@ -196,6 +196,28 @@ TraceStep parseStepObj(const QJsonObject& obj) {
     return st;
 }
 
+void terminateProcessTree(QProcess& proc) {
+#ifdef Q_OS_WIN
+    // Terminate the full process tree so inferiors (e.g. cviz_bin.exe) aren't orphaned locking temp dirs.
+    const qint64 pid = proc.processId();
+    if (pid > 0) {
+        QProcess killer;
+        killer.start(
+            QStringLiteral("taskkill"),
+            {QStringLiteral("/T"), QStringLiteral("/F"), QStringLiteral("/PID"), QString::number(pid)}
+        );
+        if (!killer.waitForFinished(1500)) {
+            killer.kill();
+            killer.waitForFinished(200);
+        }
+    }
+#endif
+    if (proc.state() != QProcess::NotRunning) {
+        proc.kill();
+    }
+    proc.waitForFinished(500);
+}
+
 TraceStep makeErrorStep(const std::string& event, const std::string& msg, const std::string& file, const std::string& stdoutText = "") {
     TraceStep st;
     st.step = 0;
@@ -255,7 +277,11 @@ TraceResult GdbPythonTracer::trace(const TraceRequest& req, std::stop_token stop
         return result;
     }
 
-    const QString binPath = tmpDir.filePath("cviz_bin");
+#ifdef Q_OS_WIN
+    const QString binPath = tmpDir.filePath(QStringLiteral("cviz_bin.exe"));
+#else
+    const QString binPath = tmpDir.filePath(QStringLiteral("cviz_bin"));
+#endif
     const QString outPath = tmpDir.filePath("trace.json");
     const QString stdoutPath = tmpDir.filePath("stdout.txt");
     const QString memlogPath = tmpDir.filePath("memlog.txt");
@@ -275,7 +301,7 @@ TraceResult GdbPythonTracer::trace(const TraceRequest& req, std::stop_token stop
     const QString gdbExe = QStandardPaths::findExecutable("gdb");
     if (gdbExe.isEmpty()) {
         CompileError err;
-        err.raw = "gdb not found in PATH. Install gdb with Python 3 support (e.g. 'sudo apt install gdb' / 'sudo dnf install gdb' / 'sudo pacman -S gdb').";
+        err.raw = "gdb not found in PATH. Install gdb with Python 3 support (e.g. 'sudo apt install gdb' / 'sudo dnf install gdb' / 'sudo pacman -S gdb'; on Windows MSYS2 UCRT64: 'pacman -S mingw-w64-ucrt-x86_64-gdb' and add C:\\msys64\\ucrt64\\bin to PATH).";
         err.errors = {{ primarySrc.toStdString(), 1, 1, err.raw }};
         result.compileError = std::move(err);
         return result;
@@ -294,6 +320,9 @@ TraceResult GdbPythonTracer::trace(const TraceRequest& req, std::stop_token stop
     env.insert("CVIZ_MAX_STEPS", QString::number(req.maxSteps));
     env.insert("CVIZ_MAX_NODES", QString::number(req.maxNodes));
 
+    // Pass script path via env var + runpy because GDB's `source` breaks on Windows backslashes/spaces.
+    env.insert(QStringLiteral("CVIZ_SCRIPT"), QDir::fromNativeSeparators(gdbScriptPath_));
+
     QProcess gdbProc;
     gdbProc.setProcessEnvironment(env);
     const QStringList gdbArgs = {
@@ -302,7 +331,7 @@ TraceResult GdbPythonTracer::trace(const TraceRequest& req, std::stop_token stop
         "-batch",
         "-ex", "set pagination off",
         "-ex", "set confirm off",
-        "-ex", "source " + gdbScriptPath_,
+        "-ex", QStringLiteral("python import os, runpy; runpy.run_path(os.environ['CVIZ_SCRIPT'], run_name='__main__')"),
         binPath,
     };
     gdbProc.start(gdbExe, gdbArgs);
@@ -315,14 +344,12 @@ TraceResult GdbPythonTracer::trace(const TraceRequest& req, std::stop_token stop
     timer.start();
     while (gdbProc.state() != QProcess::NotRunning) {
         if (stop.stop_requested()) {
-            gdbProc.kill();
-            gdbProc.waitForFinished(500);
+            terminateProcessTree(gdbProc);
             result.cancelled = true;
             return result;
         }
         if (timer.elapsed() > req.timeoutMs) {
-            gdbProc.kill();
-            gdbProc.waitForFinished(500);
+            terminateProcessTree(gdbProc);
             QString outTxt;
             QFile sf(stdoutPath);
             if (sf.open(QIODevice::ReadOnly)) outTxt = QString::fromUtf8(sf.readAll());
@@ -345,7 +372,7 @@ TraceResult GdbPythonTracer::trace(const TraceRequest& req, std::stop_token stop
         QString msg;
         if (errDetail.contains("Python scripting is not supported", Qt::CaseInsensitive) ||
             errDetail.contains("not supported in this copy of GDB", Qt::CaseInsensitive)) {
-            msg = QStringLiteral("Installed gdb lacks Python 3 scripting support (e.g. gdb-minimal). Install the full 'gdb' package.");
+            msg = QStringLiteral("Installed gdb lacks Python 3 scripting support (e.g. gdb-minimal). Install the full 'gdb' package (on Windows MSYS2 UCRT64: 'pacman -S mingw-w64-ucrt-x86_64-gdb').");
         } else {
             msg = "Tracer failed: " + (errDetail.isEmpty() ? QStringLiteral("GDB produced no trace.") : errDetail);
         }
@@ -372,6 +399,18 @@ TraceResult GdbPythonTracer::trace(const TraceRequest& req, std::stop_token stop
     result.arch = rootObj.value("arch").toString().toStdString();
     if (result.arch.empty()) {
         result.arch = CompilerRunner::hostArch();
+    }
+    result.abi = rootObj.value("abi").toString().toStdString();
+    if (result.abi.empty()) {
+        if (result.arch == "arm64") {
+            result.abi = "aapcs64";
+        } else {
+#ifdef Q_OS_WIN
+            result.abi = "win64";
+#else
+            result.abi = "sysv";
+#endif
+        }
     }
     result.truncated = rootObj.value("truncated").toBool(false);
 

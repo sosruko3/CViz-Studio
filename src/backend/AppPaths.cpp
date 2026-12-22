@@ -19,10 +19,17 @@ bool isValidAssetRoot(const QString& dirPath) {
 
 bool sameCanonicalDir(const QString& a, const QString& b) {
     if (a.isEmpty() || b.isEmpty()) return false;
+#ifdef Q_OS_WIN
+    constexpr Qt::CaseSensitivity cs = Qt::CaseInsensitive;
+#else
+    constexpr Qt::CaseSensitivity cs = Qt::CaseSensitive;
+#endif
     const QString ca = QFileInfo(a).canonicalFilePath();
     const QString cb = QFileInfo(b).canonicalFilePath();
-    if (!ca.isEmpty() && !cb.isEmpty()) return ca == cb;
-    return QDir::cleanPath(QDir(a).absolutePath()) == QDir::cleanPath(QDir(b).absolutePath());
+    if (!ca.isEmpty() && !cb.isEmpty()) return ca.compare(cb, cs) == 0;
+    const QString na = QDir::cleanPath(QDir(a).absolutePath());
+    const QString nb = QDir::cleanPath(QDir(b).absolutePath());
+    return na.compare(nb, cs) == 0;
 }
 
 bool workspaceHasAnyTarget(const QString& workspaceDir) {
@@ -100,7 +107,15 @@ QString resolveWorkspaceDir(
 
     QString dataBase = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
     if (dataBase.isEmpty()) {
-        dataBase = QDir::homePath() + "/.local/share";
+#ifdef Q_OS_WIN
+        // Avoid Unix-only "/.local/share" fallback when GenericDataLocation is unexpectedly empty.
+        dataBase = qEnvironmentVariable("LOCALAPPDATA");
+        if (dataBase.isEmpty()) {
+            dataBase = QDir::homePath() + QStringLiteral("/AppData/Local");
+        }
+#else
+        dataBase = QDir::homePath() + QStringLiteral("/.local/share");
+#endif
     }
     return QDir::cleanPath(dataBase + "/cviz-studio/workspace");
 }
