@@ -56,7 +56,7 @@ sudo pacman -S --needed \
 ### 2. Build & Run
 
 ```bash
-git clone <repo-url> cviz-studio
+git clone https://github.com/sosruko3/CViz-Studio.git
 cd cviz-studio
 ./build.sh --release
 ./build/cviz-studio
@@ -133,7 +133,7 @@ pacman -S --needed \
 
 From the **MSYS2 UCRT64** shell:
 ```bash
-git clone <repo-url> cviz-studio
+git clone https://github.com/sosruko3/CViz-Studio.git
 cd cviz-studio
 ./build.sh --release
 ./build/cviz-studio.exe
