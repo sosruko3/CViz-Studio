@@ -128,11 +128,10 @@ jobs:
 
       - name: Configure (RelWithDebInfo)
         run: |
-          CMAKE_PREFIX_PATH="$(brew --prefix qtbase);$(brew --prefix qtsvg);$(brew --prefix qscintilla2)"
           cmake -S . -B build-ci -G Ninja \
             -DCMAKE_BUILD_TYPE=RelWithDebInfo \
             -DCVIZ_ENABLE_SANITIZERS=OFF \
-            -DCMAKE_PREFIX_PATH="$CMAKE_PREFIX_PATH"
+            -DCMAKE_PREFIX_PATH="$(brew --prefix)"
 
       - name: Build app & tests
         run: cmake --build build-ci --target cviz-studio core_tests layout_tests -j"$(sysctl -n hw.ncpu)"

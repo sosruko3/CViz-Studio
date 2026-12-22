@@ -186,8 +186,7 @@ CViz Studio targets **Apple Silicon Macs (`arm64`)** natively with **no Rosetta 
 ```bash
 git clone https://github.com/sosruko3/CViz-Studio.git
 cd CViz-Studio
-CMAKE_PREFIX_PATH="$(brew --prefix qtbase);$(brew --prefix qtsvg);$(brew --prefix qscintilla2)" \
-  cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$(brew --prefix)"
 cmake --build build --target cviz-studio -j"$(sysctl -n hw.ncpu)"
 ./build/cviz-studio
 ```
