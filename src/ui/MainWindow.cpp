@@ -7,7 +7,6 @@
 #include <QCloseEvent>
 #include <QFileInfo>
 #include <QMessageBox>
-#include <QSettings>
 #include <algorithm>
 #include <set>
 
@@ -52,7 +51,7 @@ MainWindow::MainWindow(
 
     connect(&playTimer_, &QTimer::timeout, this, &MainWindow::onPlayTimerTick);
 
-    QSettings qs("cviz-studio", "cviz-studio");
+    QSettings qs = AppSettingsStore::createSettings();
     if (qs.contains("window/geometry")) restoreGeometry(qs.value("window/geometry").toByteArray());
     if (auto* strip = canvas_->actionStrip()) {
         strip->syncSettings(settings_);
@@ -894,6 +893,7 @@ void MainWindow::renderActiveIsland(bool isNewTrace) {
     callStackDock_->renderStep(cur, isl->selectedFrameIndex);
     consoleVarsDock_->renderStep(cur, prev, isl->selectedFrameIndex, truncated);
     asmDock_->renderStep(cur);
+    registersDock_->setTargetAbi(isl->trace.has_value() ? isl->trace->abi : std::string{});
     registersDock_->renderStep(cur, prev);
     if (auto* mp = canvas_->miniPlayer()) {
         mp->updatePlayback(isl->stepIndex, total, playing_, settings_.playbackSpeed);
@@ -1005,7 +1005,7 @@ void MainWindow::closeEvent(QCloseEvent* event) {
     if (canvas_ && canvas_->wings()) {
         canvas_->wings()->flushPendingSave();
     }
-    QSettings qs("cviz-studio", "cviz-studio");
+    QSettings qs = AppSettingsStore::createSettings();
     qs.setValue("window/geometry", saveGeometry());
     AppSettingsStore::save(settings_);
     if (worldModeActive_) saveDefaultWorld();

@@ -7,6 +7,7 @@
 #include <QPushButton>
 #include <QTableWidget>
 #include <QWidget>
+#include <string>
 
 namespace cviz {
 
@@ -16,6 +17,7 @@ public:
     explicit RegistersDock(QWidget* parent = nullptr);
 
     void applyTheme(const Theme& theme);
+    void setTargetAbi(const std::string& abi);
     void renderStep(const TraceStep* step, const TraceStep* prevStep);
 
 signals:
@@ -34,6 +36,7 @@ private:
 
     Theme theme_;
     DisplayFormat format_ = DisplayFormat::Hex;
+    std::string targetAbi_;
     RegisterMap curRegs_;
     RegisterMap prevRegs_;
     QString stepStatus_;

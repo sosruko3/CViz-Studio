@@ -70,15 +70,23 @@ QString decodeCpsr(uint64_t f) {
     return bits.isEmpty() ? QStringLiteral("flags: none") : bits.join(" ");
 }
 
-QString noteForReg(const std::string& reg, uint64_t val, bool parsed) {
+QString noteForReg(const std::string& reg, uint64_t val, bool parsed, const std::string& abi) {
     if (reg == "rip" || reg == "pc") return QStringLiteral("Instruction Pointer (click → ASM)");
     if (reg == "rsp" || reg == "sp") return QStringLiteral("Stack Top");
     if (reg == "rbp" || reg == "x29") return QStringLiteral("Frame Base");
     if (reg == "x30") return QStringLiteral("Link Register (Return Addr)");
-    if (reg == "rdi") return QStringLiteral("Arg 1 (SysV ABI)");
-    if (reg == "rsi") return QStringLiteral("Arg 2 (SysV ABI)");
-    if (reg == "rdx") return QStringLiteral("Arg 3 (SysV ABI)");
-    if (reg == "rcx") return QStringLiteral("Arg 4 (SysV ABI)");
+    if (abi == "win64") {
+        // Win64 x64 passes integer/pointer args in RCX, RDX, R8, R9; RDI/RSI are callee-saved.
+        if (reg == "rcx") return QStringLiteral("Arg 1 (Win64 ABI)");
+        if (reg == "rdx") return QStringLiteral("Arg 2 (Win64 ABI)");
+        if (reg == "r8") return QStringLiteral("Arg 3 (Win64 ABI)");
+        if (reg == "r9") return QStringLiteral("Arg 4 (Win64 ABI)");
+    } else {
+        if (reg == "rdi") return QStringLiteral("Arg 1 (SysV ABI)");
+        if (reg == "rsi") return QStringLiteral("Arg 2 (SysV ABI)");
+        if (reg == "rdx") return QStringLiteral("Arg 3 (SysV ABI)");
+        if (reg == "rcx") return QStringLiteral("Arg 4 (SysV ABI)");
+    }
     if (reg == "rax") return QStringLiteral("Return / Accumulator");
     if (reg == "x0") return QStringLiteral("Arg 1 / Return (AAPCS64)");
     if (reg == "x1") return QStringLiteral("Arg 2 (AAPCS64)");
@@ -176,6 +184,14 @@ void RegistersDock::applyTheme(const Theme& theme) {
     refreshTable();
 }
 
+void RegistersDock::setTargetAbi(const std::string& abi) {
+    if (targetAbi_ == abi) return;
+    targetAbi_ = abi;
+    if (!curRegs_.empty()) {
+        refreshTable();
+    }
+}
+
 void RegistersDock::setFormat(DisplayFormat fmt) {
     format_ = fmt;
     btnHex_->setChecked(fmt == DisplayFormat::Hex);
@@ -212,6 +228,14 @@ void RegistersDock::refreshTable() {
     QColor changedBg = themeColor(theme_, "amber", QColor("#fbbf24"));
     changedBg.setAlpha(45);
 
+    std::string effectiveAbi = targetAbi_;
+#ifdef _WIN32
+    // Fallback to Win64 register roles when native Windows traces omit abi metadata.
+    if (effectiveAbi.empty()) {
+        effectiveAbi = "win64";
+    }
+#endif
+
     auto appendReg = [&](const std::string& rName, const std::string& rawHex) {
         uint64_t val = 0;
         const bool ok = parseHex64(rawHex, val);
@@ -235,7 +259,7 @@ void RegistersDock::refreshTable() {
         auto* cReg = new QTableWidgetItem(QString::fromStdString(rName));
         cReg->setData(Qt::UserRole, QString::fromStdString(rawHex));
         auto* cVal = new QTableWidgetItem(valText);
-        auto* cNote = new QTableWidgetItem(noteForReg(rName, val, ok));
+        auto* cNote = new QTableWidgetItem(noteForReg(rName, val, ok, effectiveAbi));
 
         const bool isKeyReg = (rName == "rip" || rName == "rsp" || rName == "rbp" ||
                                rName == "pc" || rName == "sp" || rName == "x29" || rName == "x30");

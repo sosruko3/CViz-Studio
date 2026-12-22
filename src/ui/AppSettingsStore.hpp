@@ -2,6 +2,7 @@
 
 #include "core/TraceModel.hpp"
 
+#include <QSettings>
 #include <array>
 
 namespace cviz {
@@ -51,6 +52,7 @@ struct WorldVisualSettings {
 
 class AppSettingsStore {
 public:
+    static QSettings createSettings();
     static AppSettings load();
     static void save(const AppSettings& settings);
     static WingLayoutState loadWingState();

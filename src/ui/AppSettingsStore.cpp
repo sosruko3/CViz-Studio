@@ -1,13 +1,22 @@
 #include "ui/AppSettingsStore.hpp"
 
-#include <QSettings>
 #include <algorithm>
 
 namespace cviz {
 
+QSettings AppSettingsStore::createSettings() {
+#ifdef Q_OS_WIN
+    // Use INI format on Windows to avoid Registry keys and keep settings portable in %APPDATA%\cviz-studio\.
+    return QSettings(QSettings::IniFormat, QSettings::UserScope, "cviz-studio", "cviz-studio");
+#else
+    // Preserve native Linux QSettings path (~/.config/cviz-studio/cviz-studio.conf).
+    return QSettings("cviz-studio", "cviz-studio");
+#endif
+}
+
 AppSettings AppSettingsStore::load() {
     AppSettings s;
-    QSettings qs("cviz-studio", "cviz-studio");
+    QSettings qs = createSettings();
     s.themeId = qs.value("app/themeId", "studio_dark").toString().toStdString();
     s.layoutMode = static_cast<LayoutMode>(
         qs.value("app/layoutMode", static_cast<int>(LayoutMode::Auto)).toInt()
@@ -30,7 +39,7 @@ AppSettings AppSettingsStore::load() {
 }
 
 void AppSettingsStore::save(const AppSettings& s) {
-    QSettings qs("cviz-studio", "cviz-studio");
+    QSettings qs = createSettings();
     qs.setValue("app/themeId", QString::fromStdString(s.themeId));
     qs.setValue("app/layoutMode", static_cast<int>(s.layoutMode));
     qs.setValue("app/primaryField", QString::fromStdString(s.primaryField));
@@ -50,7 +59,7 @@ void AppSettingsStore::save(const AppSettings& s) {
 
 WingLayoutState AppSettingsStore::loadWingState() {
     WingLayoutState w = WingLayoutState::defaults();
-    QSettings qs("cviz-studio", "cviz-studio");
+    QSettings qs = createSettings();
     w.callStackTab = qBound(0, qs.value("wings6/callStackTab", w.callStackTab).toInt(), 1);
     w.asmTab = qBound(0, qs.value("wings6/asmTab", w.asmTab).toInt(), 1);
 
@@ -69,7 +78,7 @@ WingLayoutState AppSettingsStore::loadWingState() {
 }
 
 void AppSettingsStore::saveWingState(const WingLayoutState& w) {
-    QSettings qs("cviz-studio", "cviz-studio");
+    QSettings qs = createSettings();
     qs.setValue("wings6/callStackTab", w.callStackTab);
     qs.setValue("wings6/asmTab", w.asmTab);
     for (int i = 0; i < kNumWings; ++i) {
@@ -86,28 +95,28 @@ void AppSettingsStore::saveWingState(const WingLayoutState& w) {
 
 InlineLensSettings AppSettingsStore::loadLensSettings() {
     InlineLensSettings l;
-    QSettings qs("cviz-studio", "cviz-studio");
+    QSettings qs = createSettings();
     l.showInlineLeaksHeat = qs.value("ui/showInlineLeaksHeat", true).toBool();
     l.showAsmLineHover = qs.value("ui/showAsmLineHover", false).toBool();
     return l;
 }
 
 void AppSettingsStore::saveLensSettings(const InlineLensSettings& l) {
-    QSettings qs("cviz-studio", "cviz-studio");
+    QSettings qs = createSettings();
     qs.setValue("ui/showInlineLeaksHeat", l.showInlineLeaksHeat);
     qs.setValue("ui/showAsmLineHover", l.showAsmLineHover);
 }
 
 WorldVisualSettings AppSettingsStore::loadWorldVisualSettings() {
     WorldVisualSettings v;
-    QSettings qs("cviz-studio", "cviz-studio");
+    QSettings qs = createSettings();
     v.islandOpacityPercent = qBound(0, qs.value("ui/islandOpacityPercent", 30).toInt(), 100);
     v.showMinimap = qs.value("ui/showMinimap", true).toBool();
     return v;
 }
 
 void AppSettingsStore::saveWorldVisualSettings(const WorldVisualSettings& v) {
-    QSettings qs("cviz-studio", "cviz-studio");
+    QSettings qs = createSettings();
     qs.setValue("ui/islandOpacityPercent", qBound(0, v.islandOpacityPercent, 100));
     qs.setValue("ui/showMinimap", v.showMinimap);
 }

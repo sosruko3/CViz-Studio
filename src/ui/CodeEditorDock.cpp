@@ -5,6 +5,7 @@
 
 #include <QFileInfo>
 #include <QFont>
+#include <QFontDatabase>
 #include <QHBoxLayout>
 #include <QKeySequence>
 #include <QShortcut>
@@ -30,6 +31,19 @@ QColor blendColor(const QColor& a, const QColor& b, qreal t) {
         static_cast<int>(std::lround(a.green() + (b.green() - a.green()) * u)),
         static_cast<int>(std::lround(a.blue() + (b.blue() - a.blue()) * u))
     );
+}
+
+QByteArray pickEditorMonoFontFamily() {
+    // Scintilla's SCI_STYLESETFONT bypasses QFont::StyleHint fallback, so pick an installed
+    // monospace family explicitly for stock Windows systems without JetBrains Mono.
+    const QStringList installed = QFontDatabase::families();
+    for (const char* candidate : {"JetBrains Mono", "Cascadia Mono", "Consolas"}) {
+        const QString name = QString::fromLatin1(candidate);
+        if (installed.contains(name, Qt::CaseInsensitive)) {
+            return name.toUtf8();
+        }
+    }
+    return QFontDatabase::systemFont(QFontDatabase::FixedFont).family().toUtf8();
 }
 
 bool sameCodeFile(const std::string& a, const QString& b) {
@@ -360,13 +374,14 @@ void CodeEditorDock::applyLensStyles() {
     const QColor mutedWarm = blendColor(warmFg, coolFg, 0.35);
     const QColor asmTextFg = blendColor(text0, coolFg, 0.25);
 
+    const QByteArray monoFamily = pickEditorMonoFontFamily();
     auto setSciStyle = [&](unsigned long styleId, const QColor& fg, const QColor& bg, bool bold, bool italic, int ptSize) {
         editor_->SendScintilla(QsciScintillaBase::SCI_STYLESETFORE, styleId, toScintillaBgr(fg));
         editor_->SendScintilla(QsciScintillaBase::SCI_STYLESETBACK, styleId, toScintillaBgr(bg));
         editor_->SendScintilla(QsciScintillaBase::SCI_STYLESETBOLD, styleId, bold ? 1L : 0L);
         editor_->SendScintilla(QsciScintillaBase::SCI_STYLESETITALIC, styleId, italic ? 1L : 0L);
         editor_->SendScintilla(QsciScintillaBase::SCI_STYLESETSIZE, styleId, static_cast<long>(ptSize));
-        editor_->SendScintilla(QsciScintillaBase::SCI_STYLESETFONT, styleId, "JetBrains Mono");
+        editor_->SendScintilla(QsciScintillaBase::SCI_STYLESETFONT, styleId, monoFamily.constData());
     };
 
     // Margin 1 heat tiers (offset 140 => relative 0, 1, 2)
