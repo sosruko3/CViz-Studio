@@ -242,37 +242,105 @@ def extract_struct_element_fields(elem_val):
     return fields
 
 
-def _resolve_vector_bounds(val):
-    # libstdc++ (GCC / Linux / Windows UCRT64)
+def _vector_bounds_from_ptrs(start_ptr, finish_ptr):
     try:
-        impl = val["_M_impl"]
-        return impl["_M_start"], impl["_M_finish"]
-    except Exception:
-        pass
-    # libc++ (LLVM / Windows CLANGARM64 / macOS)
-    try:
-        return val["__begin_"], val["__end_"]
-    except Exception:
-        return None, None
-
-
-def extract_stl_vector(val):
-    try:
-        start_ptr, finish_ptr = _resolve_vector_bounds(val)
-        if start_ptr is None or finish_ptr is None:
+        ptr_t = strip_type(start_ptr.type)
+        fin_t = strip_type(finish_ptr.type)
+        if ptr_t.code != gdb.TYPE_CODE_PTR or fin_t.code != gdb.TYPE_CODE_PTR:
             return None, None
         s_addr = int(start_ptr)
         f_addr = int(finish_ptr)
         if s_addr < 0x1000 or f_addr < s_addr:
-            return [], None
+            return start_ptr, 0
+        elem_sz = max(1, strip_type(ptr_t.target()).sizeof)
+        return start_ptr, (f_addr - s_addr) // elem_sz
+    except Exception:
+        return None, None
+
+
+def _vector_bounds_from_size(start_ptr, size_val):
+    try:
+        if strip_type(start_ptr.type).code != gdb.TYPE_CODE_PTR:
+            return None, None
+        if strip_type(size_val.type).code != gdb.TYPE_CODE_INT:
+            return None, None
+        s_addr = int(start_ptr)
+        raw_sz = int(size_val)
+        if s_addr < 0x1000 or raw_sz <= 0:
+            return start_ptr, 0
+        return start_ptr, raw_sz
+    except Exception:
+        return None, None
+
+
+def _resolve_vector_storage(val, depth=0):
+    if depth > 4:
+        return None, None
+
+    # Pointer-pair layouts: libstdc++, classic/pointer-based libc++, MSVC STL.
+    for start_key, end_key in (("_M_start", "_M_finish"), ("__begin_", "__end_"), ("_Myfirst", "_Mylast")):
+        try:
+            start_ptr, count = _vector_bounds_from_ptrs(val[start_key], val[end_key])
+            if start_ptr is not None:
+                return start_ptr, count
+        except Exception:
+            pass
+
+    # Size-based layouts (e.g. LLVM libc++ _LIBCPP_ABI_VECTOR_LAYOUT_SIZE_BASED).
+    for start_key, size_key in (("__begin_", "__size_"), ("__data_", "__size_")):
+        try:
+            start_ptr, count = _vector_bounds_from_size(val[start_key], val[size_key])
+            if start_ptr is not None:
+                return start_ptr, count
+        except Exception:
+            pass
+
+    # Known nested storage wrappers (LLVM 23 libc++ wraps fields in __layout_).
+    for wrap_key in ("_M_impl", "__layout_", "__rep_", "_Mypair"):
+        try:
+            start_ptr, count = _resolve_vector_storage(val[wrap_key], depth + 1)
+            if start_ptr is not None:
+                return start_ptr, count
+        except Exception:
+            pass
+
+    # Bounded fallback across base classes and struct/union members (including anonymous ones).
+    try:
+        st = strip_type(val.type)
+        if st.code in (gdb.TYPE_CODE_STRUCT, gdb.TYPE_CODE_UNION):
+            for fld in st.fields():
+                is_base = getattr(fld, "is_base_class", False)
+                if not is_base and getattr(fld, "artificial", False):
+                    continue
+                if not is_base and not hasattr(fld, "bitpos"):
+                    continue
+                try:
+                    ft = strip_type(fld.type)
+                    if ft.code not in (gdb.TYPE_CODE_STRUCT, gdb.TYPE_CODE_UNION):
+                        continue
+                    start_ptr, count = _resolve_vector_storage(val[fld], depth + 1)
+                    if start_ptr is not None:
+                        return start_ptr, count
+                except Exception:
+                    continue
+    except Exception:
+        pass
+
+    return None, None
+
+
+def extract_stl_vector(val):
+    try:
+        start_ptr, count = _resolve_vector_storage(val)
+        if start_ptr is None or count is None:
+            return None, None
         ptr_t = strip_type(start_ptr.type)
         elem_t = strip_type(ptr_t.target())
-        elem_sz = max(1, elem_t.sizeof)
-        count = (f_addr - s_addr) // elem_sz
-        cap_lim = MAX_STRUCT_ARRAY_LEN if elem_t.code == gdb.TYPE_CODE_STRUCT else MAX_ARRAY_LEN
-        count = min(max(0, count), cap_lim)
-        if count == 0:
+        # Guard against uninitialized stack garbage before the vector constructor runs.
+        if count <= 0 or count > 10_000_000:
             return [], elem_t
+        cap_lim = MAX_STRUCT_ARRAY_LEN if elem_t.code == gdb.TYPE_CODE_STRUCT else MAX_ARRAY_LEN
+        count = min(count, cap_lim)
 
         (start_ptr + 0).dereference().fetch_lazy()
         (start_ptr + (count - 1)).dereference().fetch_lazy()
