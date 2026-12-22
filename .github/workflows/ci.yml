@@ -109,3 +109,38 @@ jobs:
           # Convert RUNNER_TEMP to forward-slash path so CMake never sees Windows backslash escapes.
           INSTALL_PREFIX="$(cygpath -m "$RUNNER_TEMP")/cviz-install-ci"
           cmake --install build-ci --prefix "$INSTALL_PREFIX"
+
+  macos:
+    name: macOS (arm64)
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install build & test dependencies
+        run: brew install cmake ninja qtbase qtsvg qscintilla2
+
+      - name: Enable DevToolsSecurity for LLDB debugging
+        run: |
+          sudo DevToolsSecurity -enable
+          DevToolsSecurity -status
+
+      - name: Configure (RelWithDebInfo)
+        run: |
+          CMAKE_PREFIX_PATH="$(brew --prefix qtbase);$(brew --prefix qtsvg);$(brew --prefix qscintilla2)"
+          cmake -S . -B build-ci -G Ninja \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DCVIZ_ENABLE_SANITIZERS=OFF \
+            -DCMAKE_PREFIX_PATH="$CMAKE_PREFIX_PATH"
+
+      - name: Build app & tests
+        run: cmake --build build-ci --target cviz-studio core_tests layout_tests -j"$(sysctl -n hw.ncpu)"
+
+      - name: Run unit & layout tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: ctest --test-dir build-ci --output-on-failure
+
+      - name: Verify prefix install
+        run: cmake --install build-ci --prefix /tmp/cviz-install-ci

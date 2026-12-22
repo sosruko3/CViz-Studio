@@ -171,10 +171,49 @@ jobs:
           path: dist/cviz-studio-windows-*.zip
           if-no-files-found: error
 
+  package-macos:
+    name: Package macOS (arm64)
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install build & packaging dependencies
+        run: brew install cmake ninja qtbase qtsvg qscintilla2
+
+      - name: Enable DevToolsSecurity for LLDB debugging
+        run: |
+          sudo DevToolsSecurity -enable
+          DevToolsSecurity -status
+
+      - name: Build & verify tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          CMAKE_PREFIX_PATH="$(brew --prefix qtbase);$(brew --prefix qtsvg);$(brew --prefix qscintilla2)"
+          cmake -S . -B build-portable -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCVIZ_ENABLE_SANITIZERS=OFF \
+            -DCVIZ_NATIVE_OPT=OFF \
+            -DCMAKE_PREFIX_PATH="$CMAKE_PREFIX_PATH"
+          cmake --build build-portable --target cviz-studio core_tests layout_tests -j"$(sysctl -n hw.ncpu)"
+          ctest --test-dir build-portable --output-on-failure
+
+      - name: Create portable DMG
+        run: ./scripts/package-macos-dmg.sh --binary build-portable/cviz-studio
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: cviz-studio-macos-arm64
+          path: dist/cviz-studio-macos-*.dmg
+          if-no-files-found: error
+
   publish-release:
     name: Publish GitHub Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [package-linux, package-windows]
+    needs: [package-linux, package-windows, package-macos]
     runs-on: ubuntu-24.04
 
     steps:

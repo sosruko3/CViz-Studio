@@ -163,3 +163,50 @@ To compile and step-trace user C/C++ code from the extracted `.zip`:
 
 - **Settings (INI, zero Registry keys):** `%APPDATA%\cviz-studio\cviz-studio.ini`
 - **Workspace (portable / extracted runs):** `%LOCALAPPDATA%\cviz-studio\workspace` (override anytime via `--workspace <dir>` or `CVIZ_WORKSPACE=<dir>`)
+
+---
+
+## macOS Support (Apple Silicon / ARM64)
+
+CViz Studio targets **Apple Silicon Macs (`arm64`)** natively with **no Rosetta 2 required**, using the **`LldbPythonTracer`** backend (`lldb` Python API), Apple Clang with `.dSYM` disassembly, Mach-O `_symbol` handling, and native ARM64 (`aapcs64`) registers + LLVM `libc++` STL extraction.
+
+### 1. Prerequisites
+
+1. Install Xcode Command Line Tools (provides `clang`, `clang++`, `lldb` with Python scripting, and `objdump`):
+   ```bash
+   xcode-select --install
+   ```
+2. Install build & Qt 6 dependencies via [Homebrew](https://brew.sh/):
+   ```bash
+   brew install cmake ninja qtbase qtsvg qscintilla2
+   ```
+
+### 2. Building from Source
+
+```bash
+git clone https://github.com/sosruko3/CViz-Studio.git
+cd CViz-Studio
+CMAKE_PREFIX_PATH="$(brew --prefix qtbase);$(brew --prefix qtsvg);$(brew --prefix qscintilla2)" \
+  cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build --target cviz-studio -j"$(sysctl -n hw.ncpu)"
+./build/cviz-studio
+```
+
+To create a standalone `.dmg` bundle (`dist/cviz-studio-macos-arm64.dmg`):
+```bash
+./scripts/package-macos-dmg.sh --binary build/cviz-studio
+```
+
+### 3. First-Launch Gatekeeper Note (`.dmg` Releases)
+
+Release `.dmg` builds are **ad-hoc signed** (`codesign --sign -`, not notarized with a paid Apple Developer ID). On first launch, macOS Gatekeeper may block the app until you allow it:
+- **GUI:** Right-click **`CViz Studio.app`** in `/Applications` → **Open** → confirm **Open**.
+- **Terminal:**
+  ```bash
+  xattr -cr "/Applications/CViz Studio.app"
+  ```
+
+### 4. macOS Settings & Workspace Locations
+
+- **Settings (INI):** `~/.config/cviz-studio/cviz-studio.ini` (human-editable `QSettings::IniFormat`)
+- **Workspace (`.app` / installed runs):** `~/Library/Application Support/cviz-studio/workspace` (override anytime via `--workspace <dir>` or `CVIZ_WORKSPACE=<dir>`)
