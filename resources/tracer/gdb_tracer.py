@@ -4,6 +4,7 @@ import gdb
 import json
 import os
 import sys
+import tempfile
 
 sys.dont_write_bytecode = True
 _THIS_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -11,17 +12,28 @@ if _THIS_DIR not in sys.path:
     sys.path.insert(0, _THIS_DIR)
 
 from tracer_graph import collect_frame_symbols, collect_global_seeds, discover_graph
-from tracer_xray import MemLogTracker, capture_registers, detect_arch, read_frame_sp_bp
+from tracer_xray import MemLogTracker, capture_registers, detect_abi, detect_arch, read_frame_sp_bp
 
+
+def _norm_path(path):
+    """Normalize slash direction and Windows drive/path casing for reliable comparisons."""
+    return os.path.normcase(os.path.normpath(os.path.abspath(path)))
+
+
+_TMP_DIR = tempfile.gettempdir()
 SRC_PATH = os.path.abspath(os.environ.get("CVIZ_SRC", "")) if os.environ.get("CVIZ_SRC") else ""
 PROJECT_DIR = os.path.abspath(os.environ.get("CVIZ_PROJECT_DIR", "")) if os.environ.get("CVIZ_PROJECT_DIR") else ""
-OUT_PATH = os.environ.get("CVIZ_OUT", "/tmp/cviz_trace.json")
-STDOUT_PATH = os.environ.get("CVIZ_STDOUT", "/tmp/cviz_stdout.txt")
+OUT_PATH = os.environ.get("CVIZ_OUT", os.path.join(_TMP_DIR, "cviz_trace.json"))
+STDOUT_PATH = os.environ.get("CVIZ_STDOUT", os.path.join(_TMP_DIR, "cviz_stdout.txt"))
 MEMLOG_PATH = os.environ.get("CVIZ_MEMLOG", "")
 MAX_STEPS = int(os.environ.get("CVIZ_MAX_STEPS", "400"))
 MAX_NODES = int(os.environ.get("CVIZ_MAX_NODES", "80"))
 MAX_STACK_DEPTH = 64
 SRC_BASENAME = os.path.basename(SRC_PATH) if SRC_PATH else ""
+_SRC_NORM = _norm_path(SRC_PATH) if SRC_PATH else ""
+_PROJECT_NORM = _norm_path(PROJECT_DIR) if PROJECT_DIR else ""
+_PROJECT_PREFIX = (_PROJECT_NORM.rstrip(os.sep) + os.sep) if _PROJECT_NORM else ""
+_SRC_BASE_NORM = os.path.normcase(SRC_BASENAME) if SRC_BASENAME else ""
 
 stop_signal = None
 exited = False
@@ -58,14 +70,14 @@ def _is_user_file(filename):
     if not filename:
         return False
     try:
-        abs_f = os.path.abspath(filename)
-        if SRC_PATH and abs_f == SRC_PATH:
+        norm_f = _norm_path(filename)
+        if _SRC_NORM and norm_f == _SRC_NORM:
             return True
-        if PROJECT_DIR and (abs_f == PROJECT_DIR or abs_f.startswith(PROJECT_DIR + os.sep)):
+        if _PROJECT_NORM and (norm_f == _PROJECT_NORM or norm_f.startswith(_PROJECT_PREFIX)):
             return True
     except OSError:
         pass
-    return bool(SRC_BASENAME) and os.path.basename(filename) == SRC_BASENAME
+    return bool(_SRC_BASE_NORM) and os.path.normcase(os.path.basename(filename)) == _SRC_BASE_NORM
 
 
 def _frame_source_info(frame):
@@ -197,7 +209,7 @@ def _describe_signal(sig_name):
             if addr_int < 0x1000:
                 return f"Segmentation Fault (SIGSEGV): Dereferenced NULL struct pointer (fault address {hex(addr_int)})."
             return f"Segmentation Fault (SIGSEGV): Invalid memory access at {hex(addr_int)}."
-    except gdb.error:
+    except (gdb.error, ValueError, TypeError):
         pass
     return base
 
@@ -258,10 +270,27 @@ def main():
         gdb.execute("set print null-stop on", to_string=True)
         gdb.execute("skip -gfi /usr/*", to_string=True)
         gdb.execute("skip -gfi /lib*", to_string=True)
+        for skip_pat in (
+            "*/ucrt64/include/*",
+            "*/mingw*/include/*",
+            "*/clang64/include/*",
+            "*/include/c++/*",
+            "*/lib/gcc/*",
+            "*/lib/clang/*",
+            '"*/Windows Kits/*"',
+        ):
+            try:
+                gdb.execute(f"skip -gfi {skip_pat}", to_string=True)
+            except gdb.error:
+                pass
         gdb.execute("skip -gfi *unbuf.h", to_string=True)
         gdb.execute("skip -gfi *cviz_cpp_memhook.cpp", to_string=True)
         gdb.execute("tbreak main", to_string=True)
-        gdb.execute(f'run > "{STDOUT_PATH}" 2>&1', to_string=True)
+        # Native MinGW GDB has no /bin/sh for redirection; unbuf.h redirects stdio on _WIN32.
+        if os.name == "nt":
+            gdb.execute("run", to_string=True)
+        else:
+            gdb.execute(f'run > "{STDOUT_PATH}" 2>&1', to_string=True)
         memlog.skip_pre_main()
     except gdb.error as exc:
         steps.append({
@@ -284,8 +313,11 @@ def main():
         return
 
     detected_arch = detect_arch()
+    detected_abi = detect_abi()
     try:
-        detected_arch = detect_arch(gdb.newest_frame())
+        cur_frame = gdb.newest_frame()
+        detected_arch = detect_arch(cur_frame)
+        detected_abi = detect_abi(cur_frame)
     except gdb.error:
         pass
 
@@ -392,6 +424,7 @@ def main():
     with open(OUT_PATH, "w", encoding="utf-8") as f:
         json.dump({
             "arch": detected_arch,
+            "abi": detected_abi,
             "steps": steps,
             "truncated": truncated,
             "structLayouts": struct_layouts,

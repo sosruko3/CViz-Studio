@@ -43,7 +43,19 @@ def detect_arch(frame=None):
     mach = (platform.machine() or "").lower()
     if mach in ("aarch64", "arm64"):
         return "arm64"
+    if mach in ("amd64", "x64", "x86_64"):
+        return "x86_64"
     return "x86_64"
+
+
+def detect_abi(frame=None):
+    """Return canonical ABI name ('aapcs64', 'win64', or 'sysv')."""
+    arch = detect_arch(frame)
+    if arch == "arm64":
+        return "aapcs64"
+    if arch == "x86_64" and os.name == "nt":
+        return "win64"
+    return "sysv"
 
 
 class MemLogTracker:
