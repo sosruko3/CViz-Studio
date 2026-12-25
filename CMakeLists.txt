@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(cviz-studio VERSION 1.0.0 LANGUAGES CXX)
+project(cviz-studio VERSION 1.0.0 LANGUAGES C CXX)
 
 # Default to RelWithDebInfo for single-config generators (Ninja / Make) if unspecified
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
@@ -162,6 +162,35 @@ add_library(cviz_backend STATIC
 target_include_directories(cviz_backend PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_link_libraries(cviz_backend PUBLIC cviz_core Qt6::Core PRIVATE cviz_build_options)
 
+# Vendored Tree-sitter runtime + C/C++ grammars (pure C11, compiled warning-free without ASan/IPO)
+add_library(cviz_treesitter STATIC
+  third_party/tree-sitter/runtime/src/lib.c
+  third_party/tree-sitter/c/src/parser.c
+  third_party/tree-sitter/cpp/src/parser.c
+  third_party/tree-sitter/cpp/src/scanner.c
+)
+target_include_directories(cviz_treesitter
+  PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/third_party/tree-sitter/runtime/include"
+  PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/third_party/tree-sitter/runtime/src"
+)
+set_target_properties(cviz_treesitter PROPERTIES
+  AUTOMOC OFF
+  C_STANDARD 11
+  C_STANDARD_REQUIRED ON
+  C_EXTENSIONS OFF
+  INTERPROCEDURAL_OPTIMIZATION OFF
+)
+if(APPLE)
+  target_compile_definitions(cviz_treesitter PRIVATE _DARWIN_C_SOURCE)
+elseif(UNIX)
+  target_compile_definitions(cviz_treesitter PRIVATE _POSIX_C_SOURCE=200112L _DEFAULT_SOURCE)
+endif()
+if(MSVC)
+  target_compile_options(cviz_treesitter PRIVATE /w /O2)
+else()
+  target_compile_options(cviz_treesitter PRIVATE -w -O2)
+endif()
+
 # Layer 3: Qt6::Widgets + QScintilla UI library + Desktop App
 add_library(cviz_ui STATIC
   src/ui/AppSettingsStore.hpp
@@ -198,6 +227,8 @@ add_library(cviz_ui STATIC
   src/ui/NodeCardItem.cpp
   src/ui/CxxCodeEditor.hpp
   src/ui/CxxCodeEditor.cpp
+  src/ui/TreeSitterCppLexer.hpp
+  src/ui/TreeSitterCppLexer.cpp
   src/ui/FindReplaceBar.hpp
   src/ui/FindReplaceBar.cpp
   src/ui/CodeEditorDock.hpp
@@ -219,7 +250,7 @@ add_library(cviz_ui STATIC
   src/ui/NewFileDialog.cpp
 )
 target_include_directories(cviz_ui PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
-target_link_libraries(cviz_ui PUBLIC cviz_backend Qt6::Widgets QScintilla::Qt6 PRIVATE Qt6::Svg cviz_build_options)
+target_link_libraries(cviz_ui PUBLIC cviz_backend Qt6::Widgets QScintilla::Qt6 PRIVATE Qt6::Svg cviz_treesitter cviz_build_options)
 
 # Normalize to forward slashes so C++ string literals never get backslash escapes on Windows shells.
 file(TO_CMAKE_PATH "${CMAKE_CURRENT_SOURCE_DIR}" _cviz_src_dir)

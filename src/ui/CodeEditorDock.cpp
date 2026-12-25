@@ -147,9 +147,9 @@ void CodeEditorDock::setupUi() {
     editor_->setMarginWidth(2, 12);
     editor_->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
 
-    lexer_ = new QsciLexerCPP(editor_);
+    lexer_ = new TreeSitterCppLexer(editor_);
     editor_->setLexer(lexer_);
-    // Fix #3: dedicated style offsets outside QsciLexerCPP's 0..127 range, configured after setLexer()
+    // Dedicated style offsets outside lexer's 0..17 range, configured after setLexer()
     editor_->SendScintilla(QsciScintillaBase::SCI_MARGINSETSTYLEOFFSET, 140UL);
     editor_->SendScintilla(QsciScintillaBase::SCI_ANNOTATIONSETSTYLEOFFSET, 160UL);
     editor_->setAnnotationDisplay(QsciScintilla::AnnotationStandard);
@@ -215,6 +215,9 @@ void CodeEditorDock::setupUi() {
                 editor_->setText(pendingDiskContent_);
                 editor_->setModified(false);
                 editor_->blockSignals(false);
+                if (lexer_) {
+                    lexer_->setLanguageForFile(pendingConflictFile_, tabOrder_, pendingDiskContent_);
+                }
             }
             refreshTabTitles();
             emit dirtyStateChanged(isDirty());
@@ -295,38 +298,7 @@ void CodeEditorDock::applyTheme(const Theme& theme) {
     const QColor mBg = themeColor(theme, "editorMarginBg", themeColor(theme, "bg1"));
     const QColor mFg = themeColor(theme, "editorMarginFg", themeColor(theme, "text2"));
 
-    lexer_->setDefaultFont(codeFont);
-    lexer_->setDefaultPaper(edBg);
-    lexer_->setDefaultColor(text0);
-    for (int i = 0; i <= 127; ++i) {
-        lexer_->setFont(codeFont, i);
-        lexer_->setPaper(edBg, i);
-        lexer_->setColor(text0, i);
-    }
-
-    auto setBoth = [&](int style, const QColor& col) {
-        lexer_->setColor(col, style);
-        if (style + 64 <= 127) lexer_->setColor(col, style + 64);
-    };
-
-    setBoth(QsciLexerCPP::Default, text0);
-    setBoth(QsciLexerCPP::Identifier, text0);
-    setBoth(QsciLexerCPP::Keyword, themeColor(theme, "syntaxKeyword"));
-    setBoth(QsciLexerCPP::KeywordSet2, themeColor(theme, "syntaxType"));
-    setBoth(QsciLexerCPP::GlobalClass, themeColor(theme, "syntaxType"));
-    setBoth(QsciLexerCPP::Comment, themeColor(theme, "syntaxComment"));
-    setBoth(QsciLexerCPP::CommentLine, themeColor(theme, "syntaxComment"));
-    setBoth(QsciLexerCPP::CommentDoc, themeColor(theme, "syntaxComment"));
-    setBoth(QsciLexerCPP::CommentLineDoc, themeColor(theme, "syntaxComment"));
-    setBoth(QsciLexerCPP::Number, themeColor(theme, "syntaxNumber"));
-    setBoth(QsciLexerCPP::DoubleQuotedString, themeColor(theme, "syntaxString"));
-    setBoth(QsciLexerCPP::SingleQuotedString, themeColor(theme, "syntaxString"));
-    setBoth(QsciLexerCPP::RawString, themeColor(theme, "syntaxString"));
-    setBoth(QsciLexerCPP::PreProcessor, themeColor(theme, "syntaxPreproc"));
-    setBoth(QsciLexerCPP::PreProcessorComment, themeColor(theme, "syntaxComment"));
-    setBoth(QsciLexerCPP::PreProcessorCommentLineDoc, themeColor(theme, "syntaxComment"));
-    setBoth(QsciLexerCPP::Operator, themeColor(theme, "syntaxOperator"));
-    setBoth(QsciLexerCPP::UnclosedString, themeColor(theme, "red"));
+    lexer_->applyTheme(theme, codeFont);
 
     editor_->setPaper(edBg);
     editor_->setColor(text0);
@@ -679,6 +651,9 @@ void CodeEditorDock::switchToFileTab(const QString& absPath, bool updateTabBar) 
     editor_->setCursorPosition(buf.cursorLine, buf.cursorIndex);
     editor_->setFirstVisibleLine(buf.firstVisibleLine);
     editor_->blockSignals(false);
+    if (lexer_) {
+        lexer_->setLanguageForFile(clean, tabOrder_, buf.content);
+    }
     updateMarginWidth();
 
     if (updateTabBar) {
@@ -776,6 +751,9 @@ void CodeEditorDock::handleExternalFileChange(const QString& absPath, const QStr
         editor_->setText(diskContent);
         editor_->setModified(false);
         editor_->blockSignals(false);
+        if (lexer_) {
+            lexer_->setLanguageForFile(clean, tabOrder_, diskContent);
+        }
     }
     refreshTabTitles();
 }

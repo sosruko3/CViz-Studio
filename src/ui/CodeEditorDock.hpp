@@ -6,6 +6,7 @@
 #include "ui/AppSettingsStore.hpp"
 #include "ui/CxxCodeEditor.hpp"
 #include "ui/FindReplaceBar.hpp"
+#include "ui/TreeSitterCppLexer.hpp"
 
 #include <QFrame>
 #include <QLabel>
@@ -16,7 +17,6 @@
 #include <QVBoxLayout>
 #include <QWidget>
 #include <Qsci/qsciapis.h>
-#include <Qsci/qscilexercpp.h>
 
 namespace cviz {
 
@@ -55,6 +55,7 @@ public:
     bool isFindBarOpen() const;
     void focusEditor();
     CxxCodeEditor* editorWidget() const { return editor_; }
+    TreeSitterCppLexer* lexer() const { return lexer_; }
 
 signals:
     void saveAndRunRequested(const QMap<QString, QString>& allModifiedOrCurrent);
@@ -131,7 +132,7 @@ private:
     FindReplaceBar* findBar_ = nullptr;
 
     CxxCodeEditor* editor_ = nullptr;
-    QsciLexerCPP* lexer_ = nullptr;
+    TreeSitterCppLexer* lexer_ = nullptr;
     QsciAPIs* apis_ = nullptr;
 
     int markerActive_ = -1;

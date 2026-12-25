@@ -104,4 +104,4 @@ Package: `./scripts/package-macos-dmg.sh --binary build/cviz-studio`
 
 ---
 
-Licensed under [GPLv3](LICENSE). UI icons from [Lucide](https://lucide.dev/) (ISC, see `resources/icons/ui/LICENSE`).
+Licensed under [GPLv3](LICENSE). UI icons from [Lucide](https://lucide.dev/) (ISC, see `resources/icons/ui/LICENSE`) and syntax parsing via [Tree-sitter](https://tree-sitter.github.io/) (MIT, see `third_party/tree-sitter/`).

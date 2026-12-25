@@ -1,42 +1,15 @@
 #include "ui/CxxCodeEditor.hpp"
+#include "ui/TreeSitterCppLexer.hpp"
 
 #include <QEvent>
 #include <QMouseEvent>
 #include <QWheelEvent>
-#include <Qsci/qscilexercpp.h>
 #include <algorithm>
 #include <climits>
 
 namespace cviz {
 
 namespace {
-
-bool isCommentOrStringStyle(int style) {
-    const int base = style & 0x3F; // strip QsciLexerCPP +64 inactive-code bit
-    switch (base) {
-        case QsciLexerCPP::Comment:
-        case QsciLexerCPP::CommentLine:
-        case QsciLexerCPP::CommentDoc:
-        case QsciLexerCPP::CommentLineDoc:
-        case QsciLexerCPP::PreProcessorComment:
-        case QsciLexerCPP::PreProcessorCommentLineDoc:
-        case QsciLexerCPP::DoubleQuotedString:
-        case QsciLexerCPP::SingleQuotedString:
-        case QsciLexerCPP::RawString:
-        case QsciLexerCPP::UnclosedString:
-            return true;
-        default:
-            return false;
-    }
-}
-
-bool isLineCommentOrUnclosedStyle(int style) {
-    const int base = style & 0x3F;
-    return base == QsciLexerCPP::CommentLine ||
-           base == QsciLexerCPP::CommentLineDoc ||
-           base == QsciLexerCPP::PreProcessorCommentLineDoc ||
-           base == QsciLexerCPP::UnclosedString;
-}
 
 bool isWordChar(QChar c) {
     return c.isLetterOrNumber() || c == '_';
@@ -174,10 +147,10 @@ bool CxxCodeEditor::isInStringOrComment(int line, int col) const {
     const long pos = positionFromLineIndex(line, col);
     if (pos < 0) return false;
     const int styleHere = static_cast<int>(SendScintilla(SCI_GETSTYLEAT, static_cast<unsigned long>(pos)));
-    if (isCommentOrStringStyle(styleHere)) return true;
+    if (TreeSitterCppLexer::isCommentOrStringStyle(styleHere)) return true;
     if (pos > 0) {
         const int stylePrev = static_cast<int>(SendScintilla(SCI_GETSTYLEAT, static_cast<unsigned long>(pos - 1)));
-        if (isLineCommentOrUnclosedStyle(stylePrev)) return true;
+        if (TreeSitterCppLexer::isLineCommentOrUnclosedStyle(stylePrev)) return true;
     }
     return false;
 }

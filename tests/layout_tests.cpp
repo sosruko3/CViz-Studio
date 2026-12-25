@@ -1815,6 +1815,160 @@ void testEndToEndCppStlTrace() {
     CHECK(sawNode);
 }
 
+void testTreeSitterHighlightingAndFolding() {
+    CodeEditorDock dock;
+    auto* ed = dock.editorWidget();
+    auto* lex = dock.lexer();
+    CHECK(ed != nullptr);
+    CHECK(lex != nullptr);
+
+    // 1) Verify every style ID 0..StyleCount-1 has a non-empty description & all 21 themes apply cleanly
+    for (int s = 0; s < TreeSitterCppLexer::StyleCount; ++s) {
+        CHECK(!lex->description(s).isEmpty());
+    }
+    CHECK(lex->description(TreeSitterCppLexer::StyleCount).isEmpty());
+
+    ThemeManager tm(
+        QStringLiteral(CVIZ_SOURCE_DIR) + "/themes",
+        QStringLiteral(CVIZ_SOURCE_DIR) + "/resources/style.qss.in"
+    );
+    CHECK(!tm.availableThemes().isEmpty());
+    for (const Theme& t : tm.availableThemes()) {
+        dock.applyTheme(t);
+        CHECK(lex->font(TreeSitterCppLexer::LineComment).italic());
+        CHECK(lex->font(TreeSitterCppLexer::BlockComment).italic());
+        CHECK(lex->font(TreeSitterCppLexer::DirectiveComment).bold());
+        CHECK(!lex->font(TreeSitterCppLexer::Keyword).bold());
+    }
+
+    // Verify margin heat (140) and inline annotation (160) offsets remain isolated
+    CHECK(ed->SendScintilla(QsciScintillaBase::SCI_MARGINGETSTYLEOFFSET) == 140L);
+    CHECK(ed->SendScintilla(QsciScintillaBase::SCI_ANNOTATIONGETSTYLEOFFSET) == 160L);
+
+    auto styleAtSubstr = [ed](const QString& needle, int offsetWithin = 0) -> int {
+        const QByteArray raw = ed->text().toUtf8();
+        const QByteArray target = needle.toUtf8();
+        const qsizetype pos = raw.indexOf(target);
+        CHECK(pos >= 0);
+        return static_cast<int>(ed->SendScintilla(
+            QsciScintillaBase::SCI_GETSTYLEAT,
+            static_cast<unsigned long>(pos + offsetWithin)
+        ));
+    };
+
+    // 2) Full C++20 token classification, directives, format specifiers, escapes, UTF-8 alignment & folding
+    const QString cppSrc = QString::fromUtf8(
+        "#include <vector>\n"
+        "#define MAX_NODES 64\n"
+        "// @cviz layout binary\n"
+        "/* multi-line\n"
+        "   block comment with çğıöşü */\n"
+        "struct Node {\n"
+        "  int val;\n"
+        "  Node* next;\n"
+        "};\n"
+        "int make_node(Node* n) {\n"
+        "  std::vector<int> xs;\n"
+        "  xs.push_back(42);\n"
+        "  // normal line comment: çğıöşü\n"
+        "  const char* braceStr = \"{\";\n"
+        "  if (n != nullptr && true) {\n"
+        "    printf(\"val=%d\\n\", n->val);\n"
+        "  } else {\n"
+        "    return static_cast<int>(MAX_NODES);\n"
+        "  }\n"
+        "  return 0;\n"
+        "}\n"
+    );
+    dock.loadTargetFiles("ts_cpp", {{"/tmp/demo.cpp", cppSrc}});
+    ed->recolor();
+
+    CHECK(lex->languageMode() == TreeSitterCppLexer::LanguageMode::Cpp);
+    CHECK(styleAtSubstr("#include") == TreeSitterCppLexer::PreProcessor);
+    CHECK(styleAtSubstr("<vector>") == TreeSitterCppLexer::String);
+    CHECK(styleAtSubstr("#define") == TreeSitterCppLexer::PreProcessor);
+    CHECK(styleAtSubstr("MAX_NODES") == TreeSitterCppLexer::Macro);
+    CHECK(styleAtSubstr("64") == TreeSitterCppLexer::Number);
+    CHECK(styleAtSubstr("// @cviz") == TreeSitterCppLexer::LineComment);
+    CHECK(styleAtSubstr("@cviz layout binary") == TreeSitterCppLexer::DirectiveComment);
+    CHECK(styleAtSubstr("/* multi-line") == TreeSitterCppLexer::BlockComment);
+    CHECK(styleAtSubstr("struct Node") == TreeSitterCppLexer::Keyword);
+    CHECK(styleAtSubstr("Node* next") == TreeSitterCppLexer::Type);
+    CHECK(styleAtSubstr("make_node(") == TreeSitterCppLexer::Function);
+    CHECK(styleAtSubstr("std::vector") == TreeSitterCppLexer::Namespace);
+    CHECK(styleAtSubstr("::vector") == TreeSitterCppLexer::Operator);
+    CHECK(styleAtSubstr("vector<int>") == TreeSitterCppLexer::Type);
+    CHECK(styleAtSubstr("push_back(") == TreeSitterCppLexer::Function);
+    CHECK(styleAtSubstr("42") == TreeSitterCppLexer::Number);
+    CHECK(styleAtSubstr("// normal") == TreeSitterCppLexer::LineComment);
+    // Token after multi-byte Turkish UTF-8 text must still align on exact byte offsets
+    CHECK(styleAtSubstr("const char*") == TreeSitterCppLexer::Keyword);
+    CHECK(styleAtSubstr("nullptr") == TreeSitterCppLexer::Number);
+    CHECK(styleAtSubstr("true") == TreeSitterCppLexer::Number);
+    CHECK(styleAtSubstr("printf(") == TreeSitterCppLexer::Function);
+    CHECK(styleAtSubstr("val=%d") == TreeSitterCppLexer::String);
+    CHECK(styleAtSubstr("%d") == TreeSitterCppLexer::FormatSpecifier);
+    CHECK(styleAtSubstr("\\n") == TreeSitterCppLexer::EscapeSequence);
+    CHECK(styleAtSubstr("->val") == TreeSitterCppLexer::Operator);
+    CHECK(styleAtSubstr("->val", 2) == TreeSitterCppLexer::Field);
+    CHECK(styleAtSubstr("static_cast") == TreeSitterCppLexer::Keyword);
+
+    // AST-based code folding checks
+    constexpr int kBase = QsciScintillaBase::SC_FOLDLEVELBASE;
+    constexpr int kHeader = QsciScintillaBase::SC_FOLDLEVELHEADERFLAG;
+    constexpr int kMask = QsciScintillaBase::SC_FOLDLEVELNUMBERMASK;
+    auto foldAt = [ed](int line) -> int {
+        return static_cast<int>(ed->SendScintilla(
+            QsciScintillaBase::SCI_GETFOLDLEVEL,
+            static_cast<unsigned long>(line)
+        ));
+    };
+    // Line 3: multi-line `/* ...` comment opens a fold header
+    CHECK((foldAt(3) & kHeader) != 0);
+    // Line 5: `struct Node {` opens a fold header, line 6 is deeper
+    CHECK((foldAt(5) & kHeader) != 0);
+    CHECK((foldAt(6) & kMask) == kBase + 1);
+    // Line 9: `int make_node(Node* n) {` opens a fold header
+    CHECK((foldAt(9) & kHeader) != 0);
+    // Line 13: `const char* braceStr = "{";` has `{` inside string -> MUST NOT open a fold!
+    CHECK((foldAt(13) & kHeader) == 0);
+    CHECK((foldAt(14) & kMask) == kBase + 1);
+    // Line 14 (`if (...) {`) opens nested fold; line 16 (`} else {`) drops back and opens else fold
+    CHECK((foldAt(14) & kHeader) != 0);
+    CHECK((foldAt(15) & kMask) == kBase + 2);
+    CHECK((foldAt(16) & kHeader) != 0);
+    CHECK((foldAt(16) & kMask) == kBase + 1);
+    CHECK((foldAt(17) & kMask) == kBase + 2);
+
+    // 3) Context-aware C vs C++ switching (.c, .cpp, .h)
+    CHECK(TreeSitterCppLexer::detectLanguageForFile("/tmp/a.c", {"/tmp/a.c"}, "int x;") ==
+          TreeSitterCppLexer::LanguageMode::C);
+    CHECK(TreeSitterCppLexer::detectLanguageForFile("/tmp/a.h", {"/tmp/a.c", "/tmp/a.h"}, "struct S { int x; };") ==
+          TreeSitterCppLexer::LanguageMode::C);
+    CHECK(TreeSitterCppLexer::detectLanguageForFile("/tmp/a.h", {"/tmp/main.cpp", "/tmp/a.h"}, "struct S { int x; };") ==
+          TreeSitterCppLexer::LanguageMode::Cpp);
+    CHECK(TreeSitterCppLexer::detectLanguageForFile("/tmp/a.h", {"/tmp/a.h"}, "namespace demo { class X {}; }") ==
+          TreeSitterCppLexer::LanguageMode::Cpp);
+
+    dock.loadTargetFiles("ts_c", {{"/tmp/plain.c", "int main(void) {\n  int new = 1;\n  return new;\n}\n"}});
+    ed->recolor();
+    CHECK(lex->languageMode() == TreeSitterCppLexer::LanguageMode::C);
+    CHECK(styleAtSubstr("new = 1") == TreeSitterCppLexer::Default);
+
+    // 4) CxxCodeEditor smart auto-pair suppression inside comments/strings vs active in code
+    dock.loadTargetFiles("ts_pair", {{"/tmp/pair.cpp", "// comment \nint x = ;\n"}});
+    ed->recolor();
+    ed->setCursorPosition(0, 11);
+    QKeyEvent lparenInComment(QEvent::KeyPress, Qt::Key_ParenLeft, Qt::NoModifier, "(");
+    QApplication::sendEvent(ed, &lparenInComment);
+    CHECK(ed->text(0).trimmed() == "// comment ("); // no auto-inserted ')'
+
+    ed->setCursorPosition(1, 8);
+    QKeyEvent lparenInCode(QEvent::KeyPress, Qt::Key_ParenLeft, Qt::NoModifier, "(");
+    QApplication::sendEvent(ed, &lparenInCode);
+    CHECK(ed->text(1).trimmed() == "int x = ();"); // auto-inserted ')'
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -1840,6 +1994,7 @@ int main(int argc, char** argv) {
     testArm64DocksAndLinuxPortability();
     testWindowsCompatibility();
     testEndToEndCppStlTrace();
+    testTreeSitterHighlightingAndFolding();
     std::printf("All layout_tests passed!\n");
     return 0;
 }
