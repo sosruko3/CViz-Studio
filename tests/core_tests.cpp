@@ -836,6 +836,190 @@ C:\other\demo.c:20
     assert(hitOther.empty());
 }
 
+void testDirectivesParserPerVar() {
+    const std::string code = R"(
+        // @cviz layout multiarray
+        // @cviz layout Q queue
+        // @cviz layout A stack
+        // @cviz show vals, tmp
+        // @cviz hide prev, vals
+    )";
+    auto parsed = DirectivesParser::parseText(code);
+    assert(parsed.layoutMode == LayoutMode::MultiArray);
+    assert(parsed.varLayoutOverrides.size() == 2);
+    assert(parsed.varLayoutOverrides["Q"] == LayoutMode::Queue);
+    assert(parsed.varLayoutOverrides["A"] == LayoutMode::Stack);
+    assert(parsed.shownVars.size() == 2);
+    assert(parsed.shownVars[0] == "vals");
+    assert(parsed.shownVars[1] == "tmp");
+    assert(parsed.hiddenEdges.size() == 2);
+
+    IslandSettings base;
+    auto merged = DirectivesParser::applyTo(base, parsed);
+    assert(merged.varLayoutOverrides.at("Q") == LayoutMode::Queue);
+    assert(merged.shownVars.size() == 2);
+}
+
+void testMultiStructureStackAndQueue() {
+    // Matches workspace/main/main.c while stepping inside enqueue(q, val) called from main().
+    TraceStep st;
+
+    StackFrame fEnqueue;
+    fEnqueue.func = "enqueue";
+    fEnqueue.args["q"] = "0x2000";
+    fEnqueue.args["value"] = "5";
+
+    StackFrame fMain;
+    fMain.func = "main";
+    fMain.locals["S"] = "0x1000";
+    fMain.locals["Q"] = "0x2000";
+
+    // Newest frame first (same order emitted by gdb_tracer.py / lldb_tracer.py).
+    st.stack = {fEnqueue, fMain};
+
+    GraphNode sNode;
+    sNode.addr = "0x1000";
+    sNode.type = "stack";
+    sNode.fields = {{"top", "4"}, {"capacity", "5"}, {"array", "0x1100"}};
+    GraphNode qNode;
+    qNode.addr = "0x2000";
+    qNode.type = "queue";
+    qNode.fields = {{"front", "0"}, {"rear", "4"}, {"size", "0"}, {"capacity", "5"}, {"array", "0x2100"}};
+    st.graph.roots = {"0x1000", "0x2000"};
+    st.graph.nodes["0x1000"] = sNode;
+    st.graph.nodes["0x2000"] = qNode;
+    st.pointers["0x1000"] = {"main.S"};
+    st.pointers["0x2000"] = {"enqueue.q", "main.Q"};
+
+    // Tracer emits callee frame arrays BEFORE main's arrays.
+    st.arrays.push_back({"q->array", "enqueue", {"0", "0", "0", "0", "0"}});
+    st.arrays.push_back({"S->array", "main", {"1", "2", "3", "4", "5"}});
+    st.arrays.push_back({"vals", "main", {"1", "2", "3", "4", "5"}});
+    st.arrays.push_back({"Q->array", "main", {"0", "0", "0", "0", "0"}});
+
+    AppSettings s;
+    auto vs = buildVirtualScene(st, s);
+    assert(vs.has_value() && vs->precomputedLayout.has_value());
+    const auto& layout = *vs->precomputedLayout;
+    assert(layout.isComposite);
+    // 5 stack slots + 5 queue slots; vals auto-hidden; q->array deduplicated onto Q->array.
+    assert(layout.positions.size() == 10);
+    assert(layout.positions.contains("stack:0x1000:array:0"));
+    assert(layout.positions.contains("queue:0x2000:array:0"));
+    assert(!layout.positions.contains("arr:vals:0"));
+    // Stack S stays active; empty Queue Q shows all 5 capacity slots dimmed.
+    assert(!layout.dimmedNodes.contains("stack:0x1000:array:4"));
+    assert(layout.dimmedNodes.contains("queue:0x2000:array:0"));
+    assert(layout.dimmedNodes.contains("queue:0x2000:array:4"));
+    // Outermost-first ordering pins Stack S to the LEFT of Queue Q even inside enqueue().
+    const auto& sPos = layout.positions.at("stack:0x1000:array:0");
+    const auto& qPos = layout.positions.at("queue:0x2000:array:0");
+    assert(sPos.x + sPos.width < qPos.x);
+    // Section labels keep outermost main names ("Stack: S", "Queue: Q"), not "q->array".
+    assert(layout.sectionLabels.size() == 2);
+    assert(layout.sectionLabels[0].text == "Stack: S (top=4)");
+    assert(layout.sectionLabels[1].text == "Queue: Q (front=0, rear=4)");
+    // Headers sit above the pointer badge pill lane (pills occupy y = -24 .. -6).
+    assert(layout.sectionLabels[0].y <= -40.0);
+    assert(layout.sectionLabels[1].y <= -40.0);
+
+    // Same Stack node IDs persist when aliased as "src" in a helper function.
+    TraceStep st2 = st;
+    st2.stack[0].func = "stackToQueue";
+    st2.pointers["0x1000"] = {"stackToQueue.src"};
+    st2.arrays = {{"src->array", "stackToQueue", {"1", "2", "3", "4", "0"}}};
+    auto vs2 = buildVirtualScene(st2, s);
+    assert(vs2.has_value());
+    assert(vs2->precomputedLayout->positions.contains("stack:0x1000:array:0"));
+}
+
+void testHelperArrayVisibilityAndOverrides() {
+    TraceStep st;
+    GraphNode sNode;
+    sNode.addr = "0x1000";
+    sNode.type = "stack";
+    sNode.fields = {{"top", "1"}, {"capacity", "3"}};
+    st.graph.roots = {"0x1000"};
+    st.graph.nodes["0x1000"] = sNode;
+    st.pointers["0x1000"] = {"main.S"};
+    st.arrays.push_back({"S->array", "main", {"10", "20", "0"}});
+    st.arrays.push_back({"vals", "main", {"1", "2"}});
+    st.arrays.push_back({"A", "main", {"7", "8"}});
+
+    AppSettings s;
+    // Default: vals and A are auto-hidden because Stack S is present.
+    auto vsHidden = buildVirtualScene(st, s);
+    assert(vsHidden.has_value() && vsHidden->precomputedLayout.has_value());
+    assert(!vsHidden->precomputedLayout->isComposite);
+    assert(vsHidden->precomputedLayout->positions.size() == 3);
+
+    // // @cviz show vals -> vals reappears alongside Stack S.
+    s.shownVars = {"vals"};
+    auto vsShown = buildVirtualScene(st, s);
+    assert(vsShown.has_value() && vsShown->precomputedLayout->isComposite);
+    assert(vsShown->precomputedLayout->positions.contains("arr:vals:0"));
+    assert(!vsShown->precomputedLayout->positions.contains("arr:A:0"));
+
+    // // @cviz layout A stack -> A promotes to a vertical Stack component.
+    s.varLayoutOverrides["A"] = LayoutMode::Stack;
+    auto vsOverride = buildVirtualScene(st, s);
+    assert(vsOverride.has_value() && vsOverride->precomputedLayout->isComposite);
+    assert(vsOverride->precomputedLayout->positions.contains("stack:A:0"));
+
+    // // @cviz hide S -> S is hidden.
+    s.hiddenEdges = {"S"};
+    auto vsHideS = buildVirtualScene(st, s);
+    assert(vsHideS.has_value() && !vsHideS->precomputedLayout->positions.contains("stack:0x1000:array:0"));
+}
+
+void testMultiPointerAndMixedComposite() {
+    TraceStep st;
+    // Disconnected Linked List (head) + Binary Tree (root) + Queue (Q)
+    st.graph.roots = {"0xL1", "0xT2", "0xQ"};
+    st.graph.nodes["0xL1"] = mkNode("0xL1", 1);
+    st.graph.nodes["0xL2"] = mkNode("0xL2", 2);
+    st.graph.nodes["0xL3"] = mkNode("0xL3", 3);
+    st.graph.edges.push_back({"0xL1", "0xL2", "next"});
+    st.graph.edges.push_back({"0xL2", "0xL3", "next"});
+
+    st.graph.nodes["0xT1"] = mkNode("0xT1", 10);
+    st.graph.nodes["0xT2"] = mkNode("0xT2", 20);
+    st.graph.nodes["0xT3"] = mkNode("0xT3", 30);
+    st.graph.edges.push_back({"0xT2", "0xT1", "left"});
+    st.graph.edges.push_back({"0xT2", "0xT3", "right"});
+
+    GraphNode qNode;
+    qNode.addr = "0xQ";
+    qNode.type = "queue";
+    qNode.fields = {{"front", "0"}, {"rear", "5"}, {"size", "6"}, {"capacity", "6"}};
+    st.graph.nodes["0xQ"] = qNode;
+    st.pointers["0xL1"] = {"main.head"};
+    st.pointers["0xT2"] = {"main.root"};
+    st.pointers["0xQ"] = {"main.Q"};
+    st.arrays.push_back({"Q->array", "main", {"10", "20", "30", "40", "50", "60"}});
+
+    AppSettings s;
+    auto vs = buildVirtualScene(st, s);
+    assert(vs.has_value() && vs->precomputedLayout.has_value());
+    const auto& layout = *vs->precomputedLayout;
+    assert(layout.isComposite);
+    assert(layout.positions.size() == 12); // 3 list + 3 tree + 6 queue
+    // Linked list nodes sit on the same horizontal row.
+    assert(layout.positions.at("0xL1").y == layout.positions.at("0xL2").y);
+    assert(layout.positions.at("0xL1").x < layout.positions.at("0xL2").x);
+    // BST nodes classify independently as inorder binary tree.
+    assert(layout.positions.at("0xT1").x < layout.positions.at("0xT2").x);
+    assert(layout.positions.at("0xT2").x < layout.positions.at("0xT3").x);
+    assert(layout.positions.at("0xT2").y < layout.positions.at("0xT1").y);
+    // Total width exceeds 1000px so at least one component wraps to a second row.
+    double minY = 1e9, maxY = -1e9;
+    for (const auto& [_, p] : layout.positions) {
+        minY = std::min(minY, p.y);
+        maxY = std::max(maxY, p.y);
+    }
+    assert(maxY > minY + 120.0);
+}
+
 } // namespace
 
 int main() {
@@ -844,7 +1028,11 @@ int main() {
     testNaryAndVirtualHeap();
     testColorRules();
     testDirectivesParser();
+    testDirectivesParserPerVar();
     testMilestone2VirtualScenes();
+    testMultiStructureStackAndQueue();
+    testHelperArrayVisibilityAndOverrides();
+    testMultiPointerAndMixedComposite();
     testMilestone3CoreAnalyzers();
     testTier1TraceHistoryAnalyzer();
     testTimelineChapterAnalyzer();

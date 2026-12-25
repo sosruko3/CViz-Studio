@@ -43,7 +43,6 @@ private:
     LangStandard langStd_ = LangStandard::Auto;
     QComboBox* themeCombo_ = nullptr;
     QComboBox* langStdCombo_ = nullptr;
-    QComboBox* layoutCombo_ = nullptr;
     QComboBox* primaryFieldCombo_ = nullptr;
     QComboBox* scrollModeCombo_ = nullptr;
     QCheckBox* chkNulls_ = nullptr;

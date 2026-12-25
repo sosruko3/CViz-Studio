@@ -100,7 +100,7 @@ IslandActionStrip::IslandActionStrip(QWidget* parent)
     btnViewMenu_->setFixedSize(36, 26);
     btnViewMenu_->setIconSize(QSize(15, 15));
     btnViewMenu_->setCursor(Qt::PointingHandCursor);
-    btnViewMenu_->setToolTip("View, Inline Lenses & Layout toggles");
+    btnViewMenu_->setToolTip("View & Inline Lenses");
     btnViewMenu_->setPopupMode(QToolButton::InstantPopup);
     auto* viewMenu = new QMenu(btnViewMenu_);
 
@@ -124,33 +124,6 @@ IslandActionStrip::IslandActionStrip(QWidget* parent)
     actPerfHud_->setCheckable(true);
     actPerfHud_->setChecked(false);
     auto* actResetWings = viewMenu->addAction("Reset Wing Layout");
-
-    viewMenu->addSeparator();
-    auto* layoutSub = viewMenu->addMenu("Layout Mode");
-    auto* layoutGrp = new QActionGroup(layoutSub);
-    layoutGrp->setExclusive(true);
-    const QList<QPair<QString, LayoutMode>> layouts = {
-        {"Auto (Smart)", LayoutMode::Auto},
-        {"Binary Tree", LayoutMode::Binary},
-        {"N-ary Tree", LayoutMode::Nary},
-        {"Heap Tree", LayoutMode::Heap},
-        {"Graph / List", LayoutMode::Graph},
-        {"Array (1D)", LayoutMode::Array},
-        {"Stack", LayoutMode::Stack},
-        {"Queue", LayoutMode::Queue},
-        {"Hash Table", LayoutMode::HashTable},
-        {"Grid 2D", LayoutMode::Grid2D},
-        {"Multi-Array", LayoutMode::MultiArray},
-    };
-    for (const auto& [label, mode] : layouts) {
-        QAction* act = layoutSub->addAction(label);
-        act->setCheckable(true);
-        layoutGrp->addAction(act);
-        layoutActions_.insert(mode, act);
-        connect(act, &QAction::triggered, this, [this, mode]() {
-            emit layoutModeSelected(mode);
-        });
-    }
     btnViewMenu_->setMenu(viewMenu);
     lay->addWidget(btnViewMenu_, 0, Qt::AlignVCenter);
 
@@ -362,12 +335,6 @@ void IslandActionStrip::syncSettings(const AppSettings& s) {
     actCostPills_->blockSignals(true);
     actCostPills_->setChecked(s.showCostPills);
     actCostPills_->blockSignals(false);
-
-    if (auto* act = layoutActions_.value(s.layoutMode, nullptr)) {
-        act->blockSignals(true);
-        act->setChecked(true);
-        act->blockSignals(false);
-    }
 }
 
 void IslandActionStrip::syncLensSettings(const InlineLensSettings& l) {

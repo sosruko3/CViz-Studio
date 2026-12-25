@@ -28,8 +28,10 @@
 #include <QHeaderView>
 #include <QInputDevice>
 #include <QKeyEvent>
+#include <QLabel>
 #include <QListWidget>
 #include <QMainWindow>
+#include <QMenu>
 #include <QMouseEvent>
 #include <QNativeGestureEvent>
 #include <QPointingDevice>
@@ -2307,6 +2309,71 @@ void testIslandUnpinDoesNotCrash() {
     CHECK(canvas.allIslands().size() == 1);
 }
 
+void testCompositeIslandAndUiCleanup() {
+    // 1) DsIslandItem renders composite Stack + Queue without overlapping nodes or L0/L1 guides.
+    QGraphicsScene scene;
+    DsIslandItem island("comp-1");
+    scene.addItem(&island);
+
+    TraceStep st;
+    GraphNode sNode;
+    sNode.addr = "0x1000";
+    sNode.type = "stack";
+    sNode.fields = {{"top", "2"}, {"capacity", "3"}};
+    GraphNode qNode;
+    qNode.addr = "0x2000";
+    qNode.type = "queue";
+    qNode.fields = {{"front", "0"}, {"rear", "1"}, {"size", "2"}, {"capacity", "3"}};
+    st.graph.roots = {"0x1000", "0x2000"};
+    st.graph.nodes["0x1000"] = sNode;
+    st.graph.nodes["0x2000"] = qNode;
+    st.pointers["0x1000"] = {"main.S"};
+    st.pointers["0x2000"] = {"main.Q"};
+    st.arrays.push_back({"S->array", "main", {"1", "2", "3"}});
+    st.arrays.push_back({"Q->array", "main", {"10", "20", "0"}});
+
+    AppSettings settings;
+    const LayoutResult layout = island.applyStep(&st, nullptr, settings, false);
+    CHECK(layout.isComposite);
+    CHECK(layout.positions.size() == 6);
+    CHECK(layout.sectionLabels.size() == 2);
+
+    // No two node rects may overlap.
+    std::vector<QRectF> rects;
+    for (const auto& [_, pos] : layout.positions) {
+        rects.emplace_back(pos.x, pos.y, pos.width, pos.height);
+    }
+    for (size_t i = 0; i < rects.size(); ++i) {
+        for (size_t j = i + 1; j < rects.size(); ++j) {
+            CHECK(!rects[i].intersects(rects[j]));
+        }
+    }
+
+    // No L0/L1 guide pills rendered in composite mode.
+    for (const auto* item : island.childItems()) {
+        for (const auto* sub : item->childItems()) {
+            if (auto* txt = qgraphicsitem_cast<const QGraphicsSimpleTextItem*>(sub)) {
+                CHECK(!txt->text().startsWith("L0") && !txt->text().startsWith("L1"));
+            }
+        }
+    }
+
+    // 2) IslandActionStrip View menu has no manual "Layout Mode" submenu.
+    IslandActionStrip strip;
+    for (auto* menu : strip.findChildren<QMenu*>()) {
+        CHECK(menu->title() != "Layout Mode");
+        for (auto* act : menu->actions()) {
+            CHECK(act->text() != "Layout Mode");
+        }
+    }
+
+    // 3) SettingsDialog has no "Layout Mode:" row.
+    SettingsDialog dlg(settings, LangStandard::Auto, 30, {}, {}, {}, {});
+    for (auto* lbl : dlg.findChildren<QLabel*>()) {
+        CHECK(lbl->text() != "Layout Mode:");
+    }
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -2336,6 +2403,7 @@ int main(int argc, char** argv) {
     testFileManagementOperations();
     testPairedProjectTabsAndReorder();
     testIslandUnpinDoesNotCrash();
+    testCompositeIslandAndUiCleanup();
     std::printf("All layout_tests passed!\n");
     return 0;
 }

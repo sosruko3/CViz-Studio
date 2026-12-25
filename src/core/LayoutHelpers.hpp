@@ -76,6 +76,41 @@ inline std::optional<int> parseStrictInt(const std::string& raw) {
     return std::nullopt;
 }
 
+inline std::map<std::string, int> collectOwnerInts(
+    const TraceStep& step,
+    const std::string& scopeHint,
+    const std::string& ownerAddr
+) {
+    std::map<std::string, int> ints;
+    if (!ownerAddr.empty()) {
+        if (auto nit = step.graph.nodes.find(ownerAddr); nit != step.graph.nodes.end()) {
+            for (const auto& [fk, fv] : nit->second.fields) {
+                if (auto iv = parseStrictInt(fv)) ints[fk] = *iv;
+            }
+            return ints;
+        }
+    }
+
+    const StackFrame* frame = nullptr;
+    for (const auto& f : step.stack) {
+        if (f.func == scopeHint) {
+            frame = &f;
+            break;
+        }
+    }
+    if (!frame && !step.stack.empty()) frame = &step.stack.front();
+
+    if (frame) {
+        for (const auto& [k, v] : frame->args) {
+            if (auto iv = parseStrictInt(v)) ints[k] = *iv;
+        }
+        for (const auto& [k, v] : frame->locals) {
+            if (auto iv = parseStrictInt(v)) ints[k] = *iv;
+        }
+    }
+    return ints;
+}
+
 inline std::map<std::string, int> collectScopeInts(const TraceStep& step, const std::string& scopeHint) {
     std::map<std::string, int> ints;
     const StackFrame* frame = nullptr;

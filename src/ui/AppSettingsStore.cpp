@@ -18,9 +18,8 @@ AppSettings AppSettingsStore::load() {
     AppSettings s;
     QSettings qs = createSettings();
     s.themeId = qs.value("app/themeId", "studio_dark").toString().toStdString();
-    s.layoutMode = static_cast<LayoutMode>(
-        qs.value("app/layoutMode", static_cast<int>(LayoutMode::Auto)).toInt()
-    );
+    // Always default to smart composite Auto; per-file // @cviz directives handle overrides.
+    s.layoutMode = LayoutMode::Auto;
     s.primaryField = qs.value("app/primaryField", "auto").toString().toStdString();
     s.showNulls = qs.value("app/showNulls", true).toBool();
     s.showLevels = qs.value("app/showLevels", true).toBool();
@@ -41,7 +40,6 @@ AppSettings AppSettingsStore::load() {
 void AppSettingsStore::save(const AppSettings& s) {
     QSettings qs = createSettings();
     qs.setValue("app/themeId", QString::fromStdString(s.themeId));
-    qs.setValue("app/layoutMode", static_cast<int>(s.layoutMode));
     qs.setValue("app/primaryField", QString::fromStdString(s.primaryField));
     qs.setValue("app/showNulls", s.showNulls);
     qs.setValue("app/showLevels", s.showLevels);

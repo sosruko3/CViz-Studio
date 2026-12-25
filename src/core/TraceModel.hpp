@@ -54,6 +54,8 @@ struct IslandSettings {
     LangStandard langStd = LangStandard::Auto;
     std::string primaryField = "auto";
     std::vector<std::string> hiddenEdges;
+    std::vector<std::string> shownVars;
+    std::map<std::string, LayoutMode> varLayoutOverrides;
     std::vector<ColorRule> colorRules{
         {"color", "==", "R", "#ef4444"},
         {"color", "==", "B", "#334155"},
@@ -66,6 +68,8 @@ struct AppSettings {
     LayoutMode layoutMode = LayoutMode::Auto;
     std::string primaryField = "auto";
     std::vector<std::string> hiddenEdges;
+    std::vector<std::string> shownVars;
+    std::map<std::string, LayoutMode> varLayoutOverrides;
     std::vector<ColorRule> colorRules{
         {"color", "==", "R", "#ef4444"},
         {"color", "==", "B", "#334155"},
@@ -88,13 +92,15 @@ struct AppSettings {
     bool showVarAddresses = false;
 
     IslandSettings toIslandSettings(LangStandard std = LangStandard::Auto) const {
-        return {layoutMode, std, primaryField, hiddenEdges, colorRules, indexLinkRules};
+        return {layoutMode, std, primaryField, hiddenEdges, shownVars, varLayoutOverrides, colorRules, indexLinkRules};
     }
 
     void applyIslandSettings(const IslandSettings& is) {
         layoutMode = is.layoutMode;
         primaryField = is.primaryField;
         hiddenEdges = is.hiddenEdges;
+        shownVars = is.shownVars;
+        varLayoutOverrides = is.varLayoutOverrides;
         colorRules = is.colorRules;
         indexLinkRules = is.indexLinkRules;
     }

@@ -57,6 +57,7 @@ struct LayoutBounds {
 
 struct LayoutResult {
     LayoutMode effectiveMode = LayoutMode::Binary;
+    bool isComposite = false;
     std::map<std::string, NodePosition> positions;
     std::vector<LevelGuide> levels;
     std::vector<SectionLabel> sectionLabels;

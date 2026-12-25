@@ -52,21 +52,6 @@ SettingsDialog::SettingsDialog(
     const int stdIdx = langStdCombo_->findData(static_cast<int>(langStd_));
     if (stdIdx >= 0) langStdCombo_->setCurrentIndex(stdIdx);
 
-    layoutCombo_ = new QComboBox(grpIsland);
-    layoutCombo_->addItem("Auto (Smart)", static_cast<int>(LayoutMode::Auto));
-    layoutCombo_->addItem("Binary Tree", static_cast<int>(LayoutMode::Binary));
-    layoutCombo_->addItem("N-ary Tree", static_cast<int>(LayoutMode::Nary));
-    layoutCombo_->addItem("Heap Tree", static_cast<int>(LayoutMode::Heap));
-    layoutCombo_->addItem("Graph / List", static_cast<int>(LayoutMode::Graph));
-    layoutCombo_->addItem("Array (1D)", static_cast<int>(LayoutMode::Array));
-    layoutCombo_->addItem("Stack", static_cast<int>(LayoutMode::Stack));
-    layoutCombo_->addItem("Queue / Circular", static_cast<int>(LayoutMode::Queue));
-    layoutCombo_->addItem("Hash Table", static_cast<int>(LayoutMode::HashTable));
-    layoutCombo_->addItem("Grid 2D / Matrix", static_cast<int>(LayoutMode::Grid2D));
-    layoutCombo_->addItem("Multi-Array (Index Links)", static_cast<int>(LayoutMode::MultiArray));
-    const int lIdx = layoutCombo_->findData(static_cast<int>(settings_.layoutMode));
-    if (lIdx >= 0) layoutCombo_->setCurrentIndex(lIdx);
-
     primaryFieldCombo_ = new QComboBox(grpIsland);
     primaryFieldCombo_->setEditable(true);
     primaryFieldCombo_->addItem("auto");
@@ -82,7 +67,6 @@ SettingsDialog::SettingsDialog(
     hiddenEdgesEdit_->setText(hList.join(", "));
 
     form->addRow("Language Standard:", langStdCombo_);
-    form->addRow("Layout Mode:", layoutCombo_);
     form->addRow("Primary Field:", primaryFieldCombo_);
     form->addRow("Hidden Edges:", hiddenEdgesEdit_);
     if (!discoveredEdges.isEmpty()) {
@@ -371,21 +355,15 @@ SettingsDialog::SettingsDialog(
         linksTable_->setRowCount(0);
         addIndexLinkRow({"slots", "index", "dense", "#38bdf8"});
         addIndexLinkRow({"erase", "", "slots", "#fbbf24"});
-        const int idx = layoutCombo_->findData(static_cast<int>(LayoutMode::MultiArray));
-        if (idx >= 0) layoutCombo_->setCurrentIndex(idx);
     });
     connect(btnPresetSparse, &QPushButton::clicked, this, [this]() {
         linksTable_->setRowCount(0);
         addIndexLinkRow({"sparse", "", "dense", "#38bdf8"});
         addIndexLinkRow({"dense", "", "sparse", "#34d399"});
-        const int idx = layoutCombo_->findData(static_cast<int>(LayoutMode::MultiArray));
-        if (idx >= 0) layoutCombo_->setCurrentIndex(idx);
     });
     connect(btnPresetUF, &QPushButton::clicked, this, [this]() {
         linksTable_->setRowCount(0);
         addIndexLinkRow({"parent", "", "parent", "#c084fc"});
-        const int idx = layoutCombo_->findData(static_cast<int>(LayoutMode::MultiArray));
-        if (idx >= 0) layoutCombo_->setCurrentIndex(idx);
     });
 
     auto* buttons = new QDialogButtonBox(
@@ -442,7 +420,6 @@ void SettingsDialog::addIndexLinkRow(const IndexLinkRule& rule) {
 AppSettings SettingsDialog::resultSettings() const {
     AppSettings out = settings_;
     out.themeId = themeCombo_->currentData().toString().toStdString();
-    out.layoutMode = static_cast<LayoutMode>(layoutCombo_->currentData().toInt());
     out.primaryField = primaryFieldCombo_->currentText().trimmed().toStdString();
     if (out.primaryField.empty()) out.primaryField = "auto";
     out.showNulls = chkNulls_->isChecked();

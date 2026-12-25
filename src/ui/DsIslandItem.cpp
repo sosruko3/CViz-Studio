@@ -754,6 +754,9 @@ LayoutResult DsIslandItem::applyStep(
         for (const auto& [id, pos] : layout.positions) {
             nodeSizes[id] = {pos.width, pos.height, graph.nodes[id].fields.size() <= 1 || !settings.showAllFields};
         }
+        if (layout.isComposite) {
+            prevAutoMode_.reset();
+        }
     } else {
         AppSettings effectiveSettings = settings;
         if (forceBinaryForHeap) effectiveSettings.layoutMode = LayoutMode::Binary;

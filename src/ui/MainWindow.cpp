@@ -337,13 +337,6 @@ void MainWindow::setupHeaderConnections() {
         canvas_->wings()->resetLayout();
         canvas_->fitActiveIsland(true);
     });
-    connect(strip, &IslandActionStrip::layoutModeSelected, this, [this](LayoutMode mode) {
-        settings_.layoutMode = mode;
-        if (auto* isl = activeIsland()) isl->settings.layoutMode = mode;
-        AppSettingsStore::save(settings_);
-        if (worldModeActive_) saveDefaultWorld();
-        renderActiveIsland(false);
-    });
     connect(strip, &IslandActionStrip::fullscreenToggled, this, &MainWindow::toggleFullscreen);
     connect(strip, &IslandActionStrip::settingsRequested, this, &MainWindow::onOpenSettings);
 }
@@ -574,8 +567,10 @@ void MainWindow::loadTargetIntoEditorAndApplyDirectives(IslandSession& isl) {
         loaded.push_back({f, txt});
         auto d = DirectivesParser::parseText(txt.toStdString());
         if (d.layoutMode.has_value()) mergedDirs.layoutMode = d.layoutMode;
+        for (const auto& [var, m] : d.varLayoutOverrides) mergedDirs.varLayoutOverrides[var] = m;
         if (d.primaryField.has_value()) mergedDirs.primaryField = d.primaryField;
         mergedDirs.hiddenEdges.insert(mergedDirs.hiddenEdges.end(), d.hiddenEdges.begin(), d.hiddenEdges.end());
+        mergedDirs.shownVars.insert(mergedDirs.shownVars.end(), d.shownVars.begin(), d.shownVars.end());
         mergedDirs.colorRules.insert(mergedDirs.colorRules.end(), d.colorRules.begin(), d.colorRules.end());
         mergedDirs.indexLinkRules.insert(mergedDirs.indexLinkRules.end(), d.indexLinkRules.begin(), d.indexLinkRules.end());
     }
@@ -672,8 +667,10 @@ void MainWindow::onSaveAndRun(const QMap<QString, QString>& filesToSave) {
         }
         auto d = DirectivesParser::parseText(it.value().toStdString());
         if (d.layoutMode.has_value()) mergedDirs.layoutMode = d.layoutMode;
+        for (const auto& [var, m] : d.varLayoutOverrides) mergedDirs.varLayoutOverrides[var] = m;
         if (d.primaryField.has_value()) mergedDirs.primaryField = d.primaryField;
         mergedDirs.hiddenEdges.insert(mergedDirs.hiddenEdges.end(), d.hiddenEdges.begin(), d.hiddenEdges.end());
+        mergedDirs.shownVars.insert(mergedDirs.shownVars.end(), d.shownVars.begin(), d.shownVars.end());
         mergedDirs.colorRules.insert(mergedDirs.colorRules.end(), d.colorRules.begin(), d.colorRules.end());
         mergedDirs.indexLinkRules.insert(mergedDirs.indexLinkRules.end(), d.indexLinkRules.begin(), d.indexLinkRules.end());
     }
@@ -811,6 +808,10 @@ void MainWindow::onBackgroundTraceFinished(const QString& islandId, const TraceR
     for (const QString& f : files) {
         auto d = DirectivesParser::parseText(workspaceMgr_->readFileContent(f).toStdString());
         if (d.layoutMode.has_value()) dirs.layoutMode = d.layoutMode;
+        for (const auto& [var, m] : d.varLayoutOverrides) dirs.varLayoutOverrides[var] = m;
+        if (d.primaryField.has_value()) dirs.primaryField = d.primaryField;
+        dirs.hiddenEdges.insert(dirs.hiddenEdges.end(), d.hiddenEdges.begin(), d.hiddenEdges.end());
+        dirs.shownVars.insert(dirs.shownVars.end(), d.shownVars.begin(), d.shownVars.end());
         if (!d.indexLinkRules.empty()) dirs.indexLinkRules.insert(dirs.indexLinkRules.end(), d.indexLinkRules.begin(), d.indexLinkRules.end());
         if (!d.colorRules.empty()) dirs.colorRules.insert(dirs.colorRules.end(), d.colorRules.begin(), d.colorRules.end());
     }

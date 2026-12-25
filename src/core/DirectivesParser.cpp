@@ -68,12 +68,24 @@ ParsedDirectives DirectivesParser::parse(const std::vector<std::string>& lines) 
         if (toks.empty()) continue;
 
         const std::string cmd = lower(toks[0]);
-        if (cmd == "layout" && toks.size() >= 2) {
+        if (cmd == "layout" && toks.size() >= 3) {
+            if (auto m = parseLayoutName(toks[2])) {
+                res.varLayoutOverrides[toks[1]] = *m;
+            }
+        } else if (cmd == "layout" && toks.size() >= 2) {
             if (auto m = parseLayoutName(toks[1])) {
                 res.layoutMode = m;
             }
         } else if (cmd == "primary" && toks.size() >= 2) {
             res.primaryField = toks[1];
+        } else if (cmd == "show" && toks.size() >= 2) {
+            std::string joined = rest.substr(toks[0].size());
+            std::stringstream ss(joined);
+            std::string item;
+            while (std::getline(ss, item, ',')) {
+                std::string t = trim(item);
+                if (!t.empty()) res.shownVars.push_back(t);
+            }
         } else if (cmd == "hide" && toks.size() >= 2) {
             std::string joined = rest.substr(toks[0].size());
             std::stringstream ss(joined);
@@ -156,6 +168,14 @@ IslandSettings DirectivesParser::applyTo(const IslandSettings& base, const Parse
         if (std::find(out.hiddenEdges.begin(), out.hiddenEdges.end(), h) == out.hiddenEdges.end()) {
             out.hiddenEdges.push_back(h);
         }
+    }
+    for (const auto& sv : directives.shownVars) {
+        if (std::find(out.shownVars.begin(), out.shownVars.end(), sv) == out.shownVars.end()) {
+            out.shownVars.push_back(sv);
+        }
+    }
+    for (const auto& [var, mode] : directives.varLayoutOverrides) {
+        out.varLayoutOverrides[var] = mode;
     }
     if (!directives.colorRules.empty()) {
         // Prepend directive color rules so they take precedence over defaults

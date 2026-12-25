@@ -54,7 +54,7 @@ void IslandEdgeRenderer::rebuildStaticDecorations(
         levelItems.push_back(txt);
     }
 
-    if (!settings.showLevels) return;
+    if (!settings.showLevels || layout.isComposite) return;
     if (layout.effectiveMode == LayoutMode::Array ||
         layout.effectiveMode == LayoutMode::Stack ||
         layout.effectiveMode == LayoutMode::Queue ||

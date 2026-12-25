@@ -87,7 +87,6 @@ signals:
     void asmLineHoverToggled(bool show);
     void perfHudToggled(bool show);
     void resetWingLayoutRequested();
-    void layoutModeSelected(cviz::LayoutMode mode);
     void fullscreenToggled();
     void settingsRequested();
     void stripSizeChanged();
@@ -138,7 +137,6 @@ private:
     QAction* actInlineLeaksHeat_ = nullptr;
     QAction* actAsmLineHover_ = nullptr;
     QAction* actPerfHud_ = nullptr;
-    QMap<LayoutMode, QAction*> layoutActions_;
 };
 
 } // namespace cviz

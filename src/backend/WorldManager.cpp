@@ -48,7 +48,8 @@ QJsonObject serializeIslandSettings(const IslandSettings& s) {
 
 IslandSettings deserializeIslandSettings(const QJsonObject& o) {
     IslandSettings s;
-    s.layoutMode = static_cast<LayoutMode>(o.value("layoutMode").toInt(0));
+    // Default to smart composite Auto; source directives re-apply any per-island overrides.
+    s.layoutMode = LayoutMode::Auto;
     s.langStd = static_cast<LangStandard>(o.value("langStd").toInt(0));
     s.primaryField = o.value("primaryField").toString("auto").toStdString();
 
