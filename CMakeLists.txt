@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(cviz-studio VERSION 1.0.0 LANGUAGES C CXX)
+project(cviz-studio VERSION 1.1.0 LANGUAGES C CXX)
 
 # Default to RelWithDebInfo for single-config generators (Ninja / Make) if unspecified
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
