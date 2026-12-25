@@ -2156,12 +2156,15 @@ void testFileManagementOperations() {
 }
 
 void testPairedProjectTabsAndReorder() {
-    const QString mainC = "/tmp/p_pair/main.c";
-    const QString queueC = "/tmp/p_pair/queue.c";
-    const QString queueH = "/tmp/p_pair/queue.h";
-    const QString stackC = "/tmp/p_pair/stack.c";
-    const QString stackH = "/tmp/p_pair/stack.h";
-    const QString typesH = "/tmp/p_pair/types.h";
+    QTemporaryDir tmpProj;
+    CHECK(tmpProj.isValid());
+    const QDir projDir(tmpProj.path());
+    const QString mainC = QFileInfo(projDir.filePath("main.c")).absoluteFilePath();
+    const QString queueC = QFileInfo(projDir.filePath("queue.c")).absoluteFilePath();
+    const QString queueH = QFileInfo(projDir.filePath("queue.h")).absoluteFilePath();
+    const QString stackC = QFileInfo(projDir.filePath("stack.c")).absoluteFilePath();
+    const QString stackH = QFileInfo(projDir.filePath("stack.h")).absoluteFilePath();
+    const QString typesH = QFileInfo(projDir.filePath("types.h")).absoluteFilePath();
 
     CodeEditorDock dock;
     dock.loadTargetFiles(
@@ -2219,8 +2222,8 @@ void testPairedProjectTabsAndReorder() {
     CHECK(dock.currentFilePath() == queueC);
 
     // 4) Renaming one half of a pair splits it; renaming the other half re-pairs them
-    const QString fifoH = "/tmp/p_pair/fifo.h";
-    const QString fifoC = "/tmp/p_pair/fifo.c";
+    const QString fifoH = QFileInfo(projDir.filePath("fifo.h")).absoluteFilePath();
+    const QString fifoC = QFileInfo(projDir.filePath("fifo.c")).absoluteFilePath();
     dock.applyProjectFileRenamed(queueH, fifoH, {});
     CHECK(dock.visualTabCount() == 5); // queue.c and fifo.h are now separate tabs
     dock.applyProjectFileRenamed(queueC, fifoC, {});
