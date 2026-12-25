@@ -17,6 +17,7 @@
 #include <QGraphicsView>
 #include <QPainter>
 #include <QPainterPath>
+#include <QStyleOptionGraphicsItem>
 #include <algorithm>
 #include <set>
 #include <unordered_set>
@@ -201,8 +202,14 @@ QRectF DsIslandItem::resizeGripRect() const {
 
 DsIslandItem::HoverZone DsIslandItem::hitTest(const QPointF& p) const {
     if (!framed_) return HoverZone::None;
-    if (unpinnable_ && closeButtonRect().contains(p)) return HoverZone::BtnClose;
-    if (fitButtonRect().contains(p)) return HoverZone::BtnFit;
+    bool showMiniControls = active_;
+    if (!showMiniControls && scene() && !scene()->views().isEmpty()) {
+        showMiniControls = (scene()->views().first()->transform().m11() >= 0.60);
+    }
+    if (showMiniControls) {
+        if (unpinnable_ && closeButtonRect().contains(p)) return HoverZone::BtnClose;
+        if (fitButtonRect().contains(p)) return HoverZone::BtnFit;
+    }
     if (resizeGripRect().contains(p)) return HoverZone::ResizeGrip;
     if (titleBarRect().contains(p)) return HoverZone::TitleBar;
     return HoverZone::None;
@@ -265,7 +272,7 @@ void DsIslandItem::updateContentTransform() {
     contentRoot_->setPos(avail.center() - b.center() * s + contentPanOffset_);
 }
 
-void DsIslandItem::paint(QPainter* painter, const QStyleOptionGraphicsItem*, QWidget*) {
+void DsIslandItem::paint(QPainter* painter, const QStyleOptionGraphicsItem* option, QWidget*) {
     if (!framed_) return;
 
     painter->setRenderHint(QPainter::Antialiasing, true);
@@ -324,21 +331,26 @@ void DsIslandItem::paint(QPainter* painter, const QStyleOptionGraphicsItem*, QWi
         paintUiIcon(painter, icon, iconR, fg);
     };
 
+    const qreal lod = option ? option->levelOfDetailFromTransform(painter->worldTransform()) : 1.0;
+    const bool showMiniControls = active_ || lod >= 0.60;
+
     const QRectF fitR = fitButtonRect();
     const QRectF closeR = closeButtonRect();
 
-    drawMiniBtn(fitR, UiIcon::Scan, hoverZone_ == HoverZone::BtnFit, autoFitContent_);
-    if (unpinnable_) {
-        drawMiniBtn(closeR, UiIcon::Close, hoverZone_ == HoverZone::BtnClose, false, true);
+    if (showMiniControls) {
+        drawMiniBtn(fitR, UiIcon::Scan, hoverZone_ == HoverZone::BtnFit, autoFitContent_);
+        if (unpinnable_) {
+            drawMiniBtn(closeR, UiIcon::Close, hoverZone_ == HoverZone::BtnClose, false, true);
+        }
     }
 
     // Transient status badge (Tracing… / Error) left of embedded strip (or Fit button)
     const qreal stripReserve = (active_ && embeddedStripWidthScene_ > 0.5)
                                    ? (embeddedStripWidthScene_ + 6.0)
                                    : 0.0;
-    const qreal rightEdgeForText = fitR.left() - stripReserve;
+    const qreal rightEdgeForText = showMiniControls ? (fitR.left() - stripReserve) : (tb.right() - 8.0);
     const QRectF badgeArea(rightEdgeForText - 62.0, tb.top() + 6.0, 56.0, 24.0);
-    const bool drawBadge = !stepBadgeText_.isEmpty() && badgeArea.left() > tb.left() + 56.0;
+    const bool drawBadge = showMiniControls && !stepBadgeText_.isEmpty() && badgeArea.left() > tb.left() + 56.0;
     if (drawBadge) {
         QFont badgeFont("JetBrains Mono", 8, QFont::Bold);
         painter->setFont(badgeFont);

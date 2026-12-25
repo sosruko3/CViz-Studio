@@ -567,21 +567,20 @@ void testTitlebarDragWithoutActivateAndZoomThreshold() {
     QApplication::processEvents();
     CHECK(selectedCount == 1);
 
-    // 1.2: Auto-unfocus zoom threshold softened to 0.50x (0.58x stays focused; <0.50x emits unfocus)
+    // 1.2: Option A clean zoom separation: auto-unfocus at <0.78x (0.85x stays focused; <0.78x emits unfocus)
     h.view->setActiveIsland("island-1");
     h.settle(6);
     int unfocusCount = 0;
     QObject::connect(h.view, &WorldCanvasView::zoomedOutUnfocusRequested, [&]() { ++unfocusCount; });
 
     const QPointF cursorPos(12.0, 12.0);
-    while (h.view->transform().m11() > 0.58) {
+    while (h.view->transform().m11() > 0.85) {
         QWheelEvent w(cursorPos, h.view->viewport()->mapToGlobal(cursorPos.toPoint()),
                       QPoint(), QPoint(0, -120), Qt::NoButton, Qt::ControlModifier,
                       Qt::NoScrollPhase, false);
         QApplication::sendEvent(h.view->viewport(), &w);
     }
-    CHECK(h.view->transform().m11() < 0.65);
-    CHECK(h.view->transform().m11() >= 0.50);
+    CHECK(h.view->transform().m11() >= 0.78);
     CHECK(unfocusCount == 0);
 
     while (unfocusCount == 0 && h.view->transform().m11() > 0.20) {
@@ -591,7 +590,33 @@ void testTitlebarDragWithoutActivateAndZoomThreshold() {
         QApplication::sendEvent(h.view->viewport(), &w);
     }
     CHECK(unfocusCount >= 1);
-    CHECK(h.view->transform().m11() < 0.50);
+    CHECK(h.view->transform().m11() < 0.78);
+
+    // Focused-mode world zoom-in is clamped to max(1.20x, fitted baseline), while zoomByStep zooms interior graph
+    h.view->setActiveIsland("island-1");
+    h.view->fitActiveIsland(false);
+    h.settle(4);
+    const qreal baselineAfterFit = h.view->transform().m11();
+    for (int i = 0; i < 12; ++i) {
+        QWheelEvent w(cursorPos, h.view->viewport()->mapToGlobal(cursorPos.toPoint()),
+                      QPoint(), QPoint(0, 120), Qt::NoButton, Qt::ControlModifier,
+                      Qt::NoScrollPhase, false);
+        QApplication::sendEvent(h.view->viewport(), &w);
+    }
+    CHECK(h.view->transform().m11() <= std::max<qreal>(1.201, baselineAfterFit + 0.001));
+
+    const QSizeF frameBefore = h.isl->frameSize();
+    const qreal contentBefore = h.isl->contentZoom();
+    h.view->zoomByStep(1);
+    CHECK(h.isl->contentZoom() > contentBefore);
+    CHECK(h.isl->frameSize() == frameBefore);
+
+    // World Explore mode hides wings & MiniPlayer together and docks ActionStrip top-right
+    h.view->setActiveIsland("");
+    h.settle(4);
+    CHECK(!h.view->wings()->miniPlayer()->isVisible());
+    CHECK(!h.view->wings()->wing(1)->isVisible());
+    CHECK(!h.view->actionStrip()->isEmbeddedMode());
 }
 
 void testTouchpadPanPinchAndMouseWheel() {
@@ -709,7 +734,10 @@ void testTouchpadPanPinchAndMouseWheel() {
     CHECK(std::abs(h.view->transform().m11() - worldScaleBefore) < 1e-6);
     CHECK(std::abs(h.isl->contentZoom() - innerZoom0 * 1.20) < 0.02);
 
-    // 5) Pinch on titlebar / outside zooms World Map and respects 0.50x auto-unfocus
+    // 5) Pinch on titlebar / outside zooms World Map (within focused cap) and respects 0.78x auto-unfocus
+    h.view->setCameraRect(QRectF(-400, -250, 1500, 940)); // ~0.95x
+    h.view->setActiveIsland("island-1");
+    h.settle(4);
     const QPoint titlePt = h.view->mapFromScene(h.isl->pos() + QPointF(120.0, 14.0));
     const QPointF titlePtF(titlePt);
     const QPointF titleGpt(h.view->viewport()->mapToGlobal(titlePt));
@@ -733,6 +761,7 @@ void testTouchpadPanPinchAndMouseWheel() {
     CHECK(unfocusCount == 1);
 
     // 6) Discrete 120-delta mouse wheel zooms World Map outside (1.12x) and inner graph inside (1.15x)
+    h.view->setCameraRect(QRectF(-400, -250, 1500, 940)); // ~0.95x
     h.view->setActiveIsland("island-1");
     h.settle(6);
     const qreal mouseWorld0 = h.view->transform().m11();
@@ -1393,7 +1422,7 @@ void testZoomInAutoFocusIsland() {
     sendWheelZoomIn(insideActiveView);
     CHECK(std::abs(h.isl->contentZoom() - contentZoomRightAfterFocus) < 1e-6);
 
-    // 3) Large island (1200x800 on 1440x900) triggers via >=55% viewport coverage before 0.90x
+    // 3) Large island (1200x800 on 1440x900) triggers via >=55% viewport coverage before 0.92x
     TestHarness hLarge(1440, 900);
     hLarge.settle();
     QStringList largeFocused;
@@ -1417,7 +1446,7 @@ void testZoomInAutoFocusIsland() {
         QApplication::sendEvent(hLarge.view->viewport(), &ev);
     }
     CHECK(largeFocused.size() == 1);
-    CHECK(scaleAtTrigger >= 0.65 && scaleAtTrigger < 0.90);
+    CHECK(scaleAtTrigger >= 0.80 && scaleAtTrigger < 0.92);
 
     // 4) Island creation preview suppresses zoom-in auto-focus
     TestHarness hCreate(1440, 900);

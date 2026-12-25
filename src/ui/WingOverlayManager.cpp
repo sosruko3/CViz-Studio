@@ -779,7 +779,15 @@ void WingOverlayManager::reposition(DsIslandItem* activeIsland) {
     };
 
     const bool creationOpen = creationPreviewMuted_ || (actionStrip_ && actionStrip_->isCreationMode());
-    if (!activeIsland || scale < 0.35 || vp.width() < 200 || vp.height() < 150 || creationOpen) {
+    const QRect cardRect = activeIsland ? view_->mapFromScene(activeIsland->frameRectScene()).boundingRect() : QRect();
+    const bool cardTooSmall =
+        !activeIsland ||
+        scale < 0.45 ||
+        vp.width() < 200 ||
+        vp.height() < 150 ||
+        cardRect.width() < 300 ||
+        cardRect.height() < 180;
+    if (cardTooSmall || creationOpen) {
         if (draggingWingIdx_ >= 0) cancelActiveDrag();
         if (activeIsland) activeIsland->setEmbeddedStripWidthScene(0.0);
         if (!creationOpen) {
@@ -795,7 +803,6 @@ void WingOverlayManager::reposition(DsIslandItem* activeIsland) {
         return;
     }
 
-    const QRect cardRect = view_->mapFromScene(activeIsland->frameRectScene()).boundingRect();
     if (!cardRect.intersects(vp.adjusted(-20, -20, 20, 20))) {
         if (draggingWingIdx_ >= 0) cancelActiveDrag();
         activeIsland->setEmbeddedStripWidthScene(0.0);
@@ -847,14 +854,11 @@ void WingOverlayManager::reposition(DsIslandItem* activeIsland) {
         placeActionStripFallback(showRunInStrip);
     }
 
-    const bool showPlayer = cardRect.width() >= 220;
+    // Unified visibility: once past the cardTooSmall guard above, MiniPlayer stays paired with wings.
+    const bool showPlayer = true;
     const QRect mpRect(cardRect.left(), cardRect.bottom() + 2, cardRect.width(), 32);
-    if (showPlayer) {
-        setGeometryIfChanged(miniPlayer_, mpRect);
-        if (!miniPlayer_->isVisible()) miniPlayer_->show();
-    } else if (miniPlayer_->isVisible()) {
-        miniPlayer_->hide();
-    }
+    setGeometryIfChanged(miniPlayer_, mpRect);
+    if (!miniPlayer_->isVisible()) miniPlayer_->show();
 
     const int vpW = vp.width();
     const int vpH = vp.height();

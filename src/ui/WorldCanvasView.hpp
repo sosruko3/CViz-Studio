@@ -176,6 +176,7 @@ private:
     SmoothAnimator camAnim_{this};
     qreal camStartScale_ = 1.0;
     qreal camTargetScale_ = 1.0;
+    qreal focusedBaselineScale_ = 1.0;
     QPointF camStartCenter_;
     QPointF camTargetCenter_;
 

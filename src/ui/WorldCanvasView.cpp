@@ -246,6 +246,7 @@ void WorldCanvasView::setActiveIsland(const QString& id) {
     }
     if (!id.isEmpty() && islands_.contains(id)) {
         lastFocusedIslandId_ = id;
+        focusedBaselineScale_ = std::max<qreal>(0.45, transform().m11());
     }
     for (auto it = islands_.begin(); it != islands_.end(); ++it) {
         it.value()->setActive(!id.isEmpty() && it.key() == id);
@@ -764,6 +765,9 @@ void WorldCanvasView::fitRectWithMargins(const QRectF& cardSceneRect, const QMar
     // Fill optimal space cleanly between open flanks (soft 1.45x ceiling keeps HiDPI chrome crisp)
     const qreal rawScale = std::min(availW / cardSceneRect.width(), availH / cardSceneRect.height());
     const qreal targetScale = std::clamp(rawScale, 0.45, 1.45);
+    if (!activeIslandId_.isEmpty()) {
+        focusedBaselineScale_ = targetScale;
+    }
 
     animateCameraTo(targetScale, computeBalancedSceneCenter(cardSceneRect, targetScale), smooth);
 }
@@ -872,6 +876,13 @@ void WorldCanvasView::autoPanForWingChange(int /*wingIndex*/, bool opened) {
 void WorldCanvasView::zoomByStep(int direction) {
     if (direction == 0 || !viewport()) return;
     const qreal factor = (direction > 0) ? 1.15 : (1.0 / 1.15);
+    if (!activeIslandId_.isEmpty()) {
+        if (DsIslandItem* activeIsl = islands_.value(activeIslandId_, nullptr)) {
+            const QSizeF sz = activeIsl->frameSize();
+            activeIsl->zoomContentAround(factor, QPointF(sz.width() * 0.5, sz.height() * 0.5));
+            return;
+        }
+    }
     const QPointF center = viewport()->rect().center();
     applyCursorZoom(center, factor);
 }
@@ -968,7 +979,10 @@ void WorldCanvasView::applyCursorZoom(const QPointF& cursorViewPos, qreal factor
     camAnim_.stop();
 
     const qreal currentScale = transform().m11();
-    const qreal nextScale = std::clamp(currentScale * factor, 0.15, 3.0);
+    const qreal maxScale = activeIslandId_.isEmpty()
+        ? 3.0
+        : std::max<qreal>(1.20, focusedBaselineScale_);
+    const qreal nextScale = std::clamp(currentScale * factor, 0.15, maxScale);
 
     const QPointF sceneBefore = mapToScene(cursorViewPos.toPoint());
 
@@ -979,13 +993,16 @@ void WorldCanvasView::applyCursorZoom(const QPointF& cursorViewPos, qreal factor
     horizontalScrollBar()->setValue(horizontalScrollBar()->value() + qRound(viewDelta.x()));
     verticalScrollBar()->setValue(verticalScrollBar()->value() + qRound(viewDelta.y()));
 
-    // Auto-unfocus into World Explore mode (hides wings & opens Minimap) when zooming out past 0.50x
-    if (factor < 1.0 && !activeIslandId_.isEmpty() && nextScale < 0.50) {
-        emit zoomedOutUnfocusRequested();
-        return;
+    // Auto-unfocus into World Explore mode before the focused card shrinks far beneath 1:1 wings
+    if (factor < 1.0 && !activeIslandId_.isEmpty()) {
+        const qreal unfocusThreshold = std::min<qreal>(0.78, focusedBaselineScale_ * 0.82);
+        if (nextScale < unfocusThreshold) {
+            emit zoomedOutUnfocusRequested();
+            return;
+        }
     }
 
-    // Auto-focus when zooming into an island in World Explore mode (mirrors auto-unfocus with hysteresis)
+    // Auto-focus when zooming into an island in World Explore mode (hysteresis above 0.78x unfocus)
     if (factor > 1.0 && activeIslandId_.isEmpty() && !ghostIsland_) {
         DsIslandItem* hitIsland = nullptr;
         for (auto* item : islands_) {
@@ -999,9 +1016,9 @@ void WorldCanvasView::applyCursorZoom(const QPointF& cursorViewPos, qreal factor
             const QSize vpSize = viewport()->size();
             const qreal pxW = frameScene.width() * nextScale;
             const qreal pxH = frameScene.height() * nextScale;
-            const bool scaleHit = (nextScale >= 0.90);
+            const bool scaleHit = (nextScale >= 0.92);
             const bool coverageHit =
-                (nextScale >= 0.65) &&
+                (nextScale >= 0.80) &&
                 vpSize.width() > 0 && vpSize.height() > 0 &&
                 (pxW >= vpSize.width() * 0.55 || pxH >= vpSize.height() * 0.55);
             if (scaleHit || coverageHit) {
