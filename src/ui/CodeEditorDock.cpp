@@ -1,13 +1,16 @@
 #include "ui/CodeEditorDock.hpp"
 #include "core/AsmParser.hpp"
 #include "ui/AsmFormatHelper.hpp"
+#include "ui/IconFactory.hpp"
 #include "ui/ThemeColor.hpp"
 
+#include <QDir>
 #include <QFileInfo>
 #include <QFont>
 #include <QFontDatabase>
 #include <QHBoxLayout>
 #include <QKeySequence>
+#include <QMenu>
 #include <QShortcut>
 #include <QVBoxLayout>
 #include <algorithm>
@@ -81,12 +84,50 @@ void CodeEditorDock::setupUi() {
     rootLay_->setContentsMargins(0, 0, 0, 0);
     rootLay_->setSpacing(0);
 
-    // Multi-file project tab bar (shown only when >1 files)
-    fileTabBar_ = new QTabBar(container);
+    // Multi-file project tab bar + compact '+' button + inline rename/add editor
+    tabBarRow_ = new QWidget(container);
+    tabBarRow_->setObjectName("ProjectTabBarRow");
+    auto* tabRowLay = new QHBoxLayout(tabBarRow_);
+    tabRowLay->setContentsMargins(0, 0, 4, 0);
+    tabRowLay->setSpacing(2);
+
+    fileTabBar_ = new QTabBar(tabBarRow_);
     fileTabBar_->setExpanding(false);
     fileTabBar_->setDrawBase(false);
-    fileTabBar_->hide();
-    rootLay_->addWidget(fileTabBar_);
+    fileTabBar_->setContextMenuPolicy(Qt::CustomContextMenu);
+    tabRowLay->addWidget(fileTabBar_, 0);
+
+    btnAddProjectFile_ = new QPushButton(tabBarRow_);
+    btnAddProjectFile_->setObjectName("ProjectAddFileBtn");
+    btnAddProjectFile_->setFixedSize(22, 22);
+    btnAddProjectFile_->setIconSize(QSize(13, 13));
+    btnAddProjectFile_->setCursor(Qt::PointingHandCursor);
+    btnAddProjectFile_->setToolTip("New file in project");
+    btnAddProjectFile_->setFlat(true);
+    tabRowLay->addWidget(btnAddProjectFile_, 0, Qt::AlignVCenter);
+    tabRowLay->addStretch(1);
+
+    tabInlineEdit_ = new InlineNameEditor(tabBarRow_);
+    tabBarRow_->hide();
+    rootLay_->addWidget(tabBarRow_);
+
+    // Inline delete confirmation banner (replaces modal QMessageBox popups)
+    deleteBanner_ = new QFrame(container);
+    deleteBanner_->setObjectName("BannerDeleteConfirm");
+    auto* delLay = new QHBoxLayout(deleteBanner_);
+    delLay->setContentsMargins(10, 6, 10, 6);
+    delLay->setSpacing(8);
+    deleteBannerLbl_ = new QLabel(deleteBanner_);
+    btnConfirmDelete_ = new QPushButton("Delete", deleteBanner_);
+    btnConfirmDelete_->setObjectName("DangerInlineButton");
+    btnConfirmDelete_->setCursor(Qt::PointingHandCursor);
+    btnCancelDelete_ = new QPushButton("Cancel", deleteBanner_);
+    btnCancelDelete_->setCursor(Qt::PointingHandCursor);
+    delLay->addWidget(deleteBannerLbl_, 1);
+    delLay->addWidget(btnConfirmDelete_);
+    delLay->addWidget(btnCancelDelete_);
+    deleteBanner_->hide();
+    rootLay_->addWidget(deleteBanner_);
 
     // External conflict banner
     conflictBanner_ = new QFrame(container);
@@ -165,6 +206,35 @@ void CodeEditorDock::setupUi() {
         if (idx < 0 || idx >= tabOrder_.size()) return;
         switchToFileTab(tabOrder_[idx], false);
     });
+    connect(fileTabBar_, &QTabBar::tabBarDoubleClicked, this, [this](int idx) {
+        if (!isProjectFolder_ || idx < 0 || idx >= tabOrder_.size()) return;
+        beginInlineRenameProjectFile(tabOrder_[idx]);
+    });
+    connect(fileTabBar_, &QWidget::customContextMenuRequested, this, &CodeEditorDock::onTabContextMenu);
+    connect(btnAddProjectFile_, &QPushButton::clicked, this, &CodeEditorDock::beginInlineAddProjectFile);
+
+    connect(tabInlineEdit_, &InlineNameEditor::committed, this, [this](const QString& newText) {
+        const TabInlineMode mode = tabInlineMode_;
+        const QString oldPath = tabInlineOldPath_;
+        tabInlineMode_ = TabInlineMode::None;
+        tabInlineOldPath_.clear();
+        if (mode == TabInlineMode::RenameTab && !oldPath.isEmpty()) {
+            emit projectFileRenameCommitted(oldPath, newText);
+        } else if (mode == TabInlineMode::AddFile) {
+            emit projectFileAddCommitted(newText);
+        }
+    });
+    connect(tabInlineEdit_, &InlineNameEditor::cancelled, this, [this]() {
+        tabInlineMode_ = TabInlineMode::None;
+        tabInlineOldPath_.clear();
+    });
+
+    connect(btnConfirmDelete_, &QPushButton::clicked, this, [this]() {
+        auto fn = std::move(pendingDeleteAction_);
+        hideInlineDeleteConfirm();
+        if (fn) fn();
+    });
+    connect(btnCancelDelete_, &QPushButton::clicked, this, &CodeEditorDock::hideInlineDeleteConfirm);
 
     connect(editor_, &QsciScintilla::modificationChanged, this, [this](bool m) {
         if (buffers_.contains(activeFilePath_)) {
@@ -320,6 +390,11 @@ void CodeEditorDock::applyTheme(const Theme& theme) {
     editor_->setMarkerBackgroundColor(themeColor(theme, "editorErrorLine"), markerError_);
     editor_->setIndentationGuidesBackgroundColor(edBg);
     editor_->setIndentationGuidesForegroundColor(themeColor(theme, "border"));
+    if (tabInlineEdit_) tabInlineEdit_->applyTheme(theme);
+    if (btnAddProjectFile_) {
+        btnAddProjectFile_->setIcon(makeUiIcon(UiIcon::Plus, themeColor(theme, "text1"), 13));
+    }
+    styleDeleteBanner();
     if (findBar_) findBar_->applyTheme(theme);
     applyLensStyles();
 }
@@ -592,9 +667,12 @@ void CodeEditorDock::setInlineLensSettings(const InlineLensSettings& settings) {
 
 void CodeEditorDock::loadTargetFiles(
     const QString& targetName,
-    const QList<QPair<QString, QString>>& filesAndContents
+    const QList<QPair<QString, QString>>& filesAndContents,
+    bool isProjectFolder
 ) {
+    cancelInlineActions();
     targetName_ = targetName;
+    isProjectFolder_ = isProjectFolder;
     buffers_.clear();
     tabOrder_.clear();
     lastCompileError_ = nullptr;
@@ -611,8 +689,8 @@ void CodeEditorDock::loadTargetFiles(
         tabOrder_.push_back(clean);
         fileTabBar_->addTab(QFileInfo(clean).fileName());
     }
-    fileTabBar_->setVisible(tabOrder_.size() > 1);
     fileTabBar_->blockSignals(false);
+    updateTabBarVisibility();
 
     if (!tabOrder_.isEmpty()) {
         switchToFileTab(tabOrder_.first(), true);
@@ -625,6 +703,289 @@ void CodeEditorDock::loadTargetFiles(
 
     emit dirtyStateChanged(false);
     hideExternalConflictBanner();
+}
+
+void CodeEditorDock::updateTabBarVisibility() {
+    const bool showRow = isProjectFolder_ || tabOrder_.size() > 1;
+    tabBarRow_->setVisible(showRow);
+    btnAddProjectFile_->setVisible(isProjectFolder_);
+}
+
+void CodeEditorDock::styleDeleteBanner() {
+    if (!deleteBanner_) return;
+    const QColor red = themeColor(theme_, "red", QColor("#ef4444"));
+    const QColor bg = blendColor(themeColor(theme_, "bg1", QColor("#111827")), red, 0.14);
+    const QColor text0 = themeColor(theme_, "text0", QColor("#f1f5f9"));
+    const QColor dangerFg = contrastForeground(red);
+    deleteBanner_->setStyleSheet(QStringLiteral(
+        "QFrame#BannerDeleteConfirm { background-color: %1; border-bottom: 1px solid %2; }"
+        "QFrame#BannerDeleteConfirm QLabel { color: %3; font-size: 12px; }"
+        "QPushButton#DangerInlineButton { background-color: %2; color: %4; border: none; "
+        "border-radius: 4px; padding: 3px 10px; font-weight: 600; }"
+        "QPushButton#DangerInlineButton:hover { background-color: %5; }"
+    ).arg(bg.name(), red.name(), text0.name(), dangerFg.name(), red.lighter(112).name()));
+}
+
+void CodeEditorDock::setProjectFileValidators(
+    std::function<QString(const QString& oldPath, const QString& newName)> renameValidator,
+    std::function<QString(const QString& newName)> addValidator,
+    std::function<bool(const QString& filePath)> canDeleteFile
+) {
+    renameValidator_ = std::move(renameValidator);
+    addValidator_ = std::move(addValidator);
+    canDeleteFile_ = std::move(canDeleteFile);
+}
+
+void CodeEditorDock::beginInlineRenameProjectFile(const QString& absPath) {
+    if (!isProjectFolder_ || !tabInlineEdit_) return;
+    const QString clean = QFileInfo(absPath).absoluteFilePath();
+    const int idx = tabOrder_.indexOf(clean);
+    if (idx < 0) return;
+
+    hideInlineDeleteConfirm();
+    tabInlineMode_ = TabInlineMode::RenameTab;
+    tabInlineOldPath_ = clean;
+
+    const QRect tabR = fileTabBar_->tabRect(idx);
+    const QPoint topLeft = fileTabBar_->mapTo(tabBarRow_, tabR.topLeft());
+    const int availW = std::max(80, tabBarRow_->width() - 4);
+    const int w = std::min(availW, std::max(tabR.width() + 28, 136));
+    const int h = std::max(22, std::min(tabR.height() - 2, tabBarRow_->height() - 2));
+    const int x = std::clamp(topLeft.x(), 2, std::max(2, tabBarRow_->width() - w - 2));
+    const int y = std::max(1, (tabBarRow_->height() - h) / 2);
+    tabInlineEdit_->setGeometry(x, y, w, h);
+
+    auto validator = [this, clean](const QString& candidate) -> QString {
+        if (renameValidator_) return renameValidator_(clean, candidate);
+        return candidate.isEmpty() ? QStringLiteral("Name cannot be empty") : QString();
+    };
+    tabInlineEdit_->beginEdit(QFileInfo(clean).fileName(), true, validator, {}, true);
+}
+
+void CodeEditorDock::beginInlineAddProjectFile() {
+    if (!isProjectFolder_ || !tabInlineEdit_) return;
+    hideInlineDeleteConfirm();
+    tabInlineMode_ = TabInlineMode::AddFile;
+    tabInlineOldPath_.clear();
+
+    int x = 4;
+    if (fileTabBar_->count() > 0) {
+        const QRect lastR = fileTabBar_->tabRect(fileTabBar_->count() - 1);
+        x = fileTabBar_->mapTo(tabBarRow_, lastR.topRight()).x() + 4;
+    }
+    const int availW = std::max(90, tabBarRow_->width() - 4);
+    const int w = std::min(availW, 152);
+    const int h = std::max(22, tabBarRow_->height() - 4);
+    x = std::clamp(x, 2, std::max(2, tabBarRow_->width() - w - 2));
+    const int y = std::max(1, (tabBarRow_->height() - h) / 2);
+    tabInlineEdit_->setGeometry(x, y, w, h);
+
+    auto validator = [this](const QString& candidate) -> QString {
+        if (addValidator_) return addValidator_(candidate);
+        return candidate.isEmpty() ? QStringLiteral("Include extension (.c, .cpp, .h, .hpp)") : QString();
+    };
+    tabInlineEdit_->beginEdit(QString(), false, validator, QStringLiteral("new_file.h"), false);
+}
+
+void CodeEditorDock::showInlineDeleteConfirm(const QString& promptText, std::function<void()> onConfirm) {
+    if (tabInlineEdit_ && tabInlineEdit_->isEditing()) {
+        tabInlineEdit_->cancelEdit();
+    }
+    pendingDeleteAction_ = std::move(onConfirm);
+    deleteBannerLbl_->setText(promptText);
+    styleDeleteBanner();
+    deleteBanner_->show();
+}
+
+void CodeEditorDock::hideInlineDeleteConfirm() {
+    pendingDeleteAction_ = nullptr;
+    if (deleteBanner_) deleteBanner_->hide();
+}
+
+bool CodeEditorDock::cancelInlineActions() {
+    bool did = false;
+    if (tabInlineEdit_ && tabInlineEdit_->isEditing()) {
+        tabInlineEdit_->cancelEdit();
+        did = true;
+    }
+    if (deleteBanner_ && deleteBanner_->isVisible()) {
+        hideInlineDeleteConfirm();
+        did = true;
+    }
+    return did;
+}
+
+void CodeEditorDock::onTabContextMenu(const QPoint& pos) {
+    if (!isProjectFolder_) return;
+    const int idx = fileTabBar_->tabAt(pos);
+    QMenu menu(this);
+    if (idx >= 0 && idx < tabOrder_.size()) {
+        const QString filePath = tabOrder_[idx];
+        const QString fileName = QFileInfo(filePath).fileName();
+        auto* actRename = menu.addAction(QStringLiteral("Rename %1").arg(fileName));
+        connect(actRename, &QAction::triggered, this, [this, filePath]() {
+            beginInlineRenameProjectFile(filePath);
+        });
+
+        const bool deletable = !canDeleteFile_ || canDeleteFile_(filePath);
+        auto* actDelete = menu.addAction(QStringLiteral("Delete %1").arg(fileName));
+        actDelete->setEnabled(deletable);
+        if (!deletable) {
+            actDelete->setToolTip(QStringLiteral("Project needs at least one .c/.cpp file"));
+        }
+        connect(actDelete, &QAction::triggered, this, [this, filePath, fileName]() {
+            showInlineDeleteConfirm(
+                QStringLiteral("Delete %1 permanently?").arg(fileName),
+                [this, filePath]() { emit projectFileDeleteConfirmed(filePath); }
+            );
+        });
+        menu.addSeparator();
+    }
+
+    auto* actAdd = menu.addAction(QStringLiteral("New File in Project"));
+    connect(actAdd, &QAction::triggered, this, &CodeEditorDock::beginInlineAddProjectFile);
+    menu.exec(fileTabBar_->mapToGlobal(pos));
+}
+
+void CodeEditorDock::applyTargetRenamed(
+    const QString& oldTargetPath,
+    const QString& newTargetPath,
+    const QString& newDisplayTitle
+) {
+    targetName_ = newDisplayTitle;
+    const QString cleanOld = QDir::cleanPath(QFileInfo(oldTargetPath).absoluteFilePath());
+    const QString cleanNew = QDir::cleanPath(QFileInfo(newTargetPath).absoluteFilePath());
+    if (cleanOld == cleanNew) return;
+
+    auto remapPath = [&](const QString& p) -> QString {
+        const QString cp = QDir::cleanPath(QFileInfo(p).absoluteFilePath());
+        if (!isProjectFolder_) {
+            return (cp == cleanOld) ? cleanNew : cp;
+        }
+        const QString prefix = cleanOld + QLatin1Char('/');
+        if (cp.startsWith(prefix)) {
+            return QDir::cleanPath(cleanNew + QLatin1Char('/') + cp.mid(prefix.size()));
+        }
+        return cp;
+    };
+
+    QMap<QString, TabBuffer> nextBuffers;
+    for (auto it = buffers_.begin(); it != buffers_.end(); ++it) {
+        TabBuffer buf = it.value();
+        const QString mapped = remapPath(it.key());
+        buf.filePath = mapped;
+        nextBuffers.insert(mapped, std::move(buf));
+    }
+    buffers_ = std::move(nextBuffers);
+
+    for (QString& p : tabOrder_) {
+        p = remapPath(p);
+    }
+    if (!activeFilePath_.isEmpty()) {
+        activeFilePath_ = remapPath(activeFilePath_);
+    }
+    if (!pendingConflictFile_.isEmpty()) {
+        pendingConflictFile_ = remapPath(pendingConflictFile_);
+    }
+
+    refreshTabTitles();
+    if (lexer_ && !activeFilePath_.isEmpty()) {
+        lexer_->setLanguageForFile(activeFilePath_, tabOrder_, editor_->text());
+    }
+}
+
+void CodeEditorDock::applyProjectFileRenamed(
+    const QString& oldPath,
+    const QString& newPath,
+    const QList<QPair<QString, QString>>& updatedSiblingsContent
+) {
+    const QString cleanOld = QFileInfo(oldPath).absoluteFilePath();
+    const QString cleanNew = QFileInfo(newPath).absoluteFilePath();
+    const int idx = tabOrder_.indexOf(cleanOld);
+    if (idx < 0 || !buffers_.contains(cleanOld)) return;
+
+    TabBuffer moved = buffers_.take(cleanOld);
+    moved.filePath = cleanNew;
+    buffers_.insert(cleanNew, std::move(moved));
+    tabOrder_[idx] = cleanNew;
+    if (activeFilePath_ == cleanOld) {
+        activeFilePath_ = cleanNew;
+    }
+
+    for (const auto& [sibRaw, sibContent] : updatedSiblingsContent) {
+        const QString cleanSib = QFileInfo(sibRaw).absoluteFilePath();
+        if (!buffers_.contains(cleanSib)) continue;
+        buffers_[cleanSib].content = sibContent;
+        buffers_[cleanSib].dirty = false;
+        if (cleanSib == activeFilePath_) {
+            int line = 0, col = 0;
+            editor_->getCursorPosition(&line, &col);
+            const int firstVis = editor_->firstVisibleLine();
+            editor_->blockSignals(true);
+            editor_->setText(sibContent);
+            editor_->setModified(false);
+            editor_->setCursorPosition(std::min(line, std::max(0, editor_->lines() - 1)), col);
+            editor_->setFirstVisibleLine(firstVis);
+            editor_->blockSignals(false);
+        }
+    }
+
+    refreshTabTitles();
+    if (lexer_ && !activeFilePath_.isEmpty()) {
+        lexer_->setLanguageForFile(activeFilePath_, tabOrder_, editor_->text());
+    }
+    emit dirtyStateChanged(isDirty());
+}
+
+void CodeEditorDock::applyProjectFileAdded(const QString& newPath, const QString& content) {
+    const QString clean = QFileInfo(newPath).absoluteFilePath();
+    if (buffers_.contains(clean)) {
+        switchToFileTab(clean, true);
+        return;
+    }
+    flushCurrentTabState();
+    buffers_[clean] = TabBuffer{clean, content, false, 0, 0, 0};
+    tabOrder_.push_back(clean);
+    fileTabBar_->blockSignals(true);
+    fileTabBar_->addTab(QFileInfo(clean).fileName());
+    fileTabBar_->blockSignals(false);
+    updateTabBarVisibility();
+    switchToFileTab(clean, true);
+
+    // Place cursor at end of initial starter snippet (e.g. after `#pragma once\n\n`)
+    const int lastLine = std::max(0, editor_->lines() - 1);
+    editor_->setCursorPosition(lastLine, editor_->lineLength(lastLine));
+    editor_->setFocus(Qt::OtherFocusReason);
+}
+
+void CodeEditorDock::applyProjectFileRemoved(const QString& oldPath) {
+    const QString clean = QFileInfo(oldPath).absoluteFilePath();
+    const int idx = tabOrder_.indexOf(clean);
+    if (idx < 0) return;
+
+    const bool wasActive = (clean == activeFilePath_);
+    buffers_.remove(clean);
+    tabOrder_.removeAt(idx);
+
+    fileTabBar_->blockSignals(true);
+    fileTabBar_->removeTab(idx);
+    fileTabBar_->blockSignals(false);
+    updateTabBarVisibility();
+
+    if (wasActive) {
+        activeFilePath_.clear();
+        if (!tabOrder_.isEmpty()) {
+            const int nextIdx = std::min(idx, static_cast<int>(tabOrder_.size()) - 1);
+            switchToFileTab(tabOrder_[nextIdx], true);
+        } else {
+            editor_->blockSignals(true);
+            editor_->clear();
+            editor_->setModified(false);
+            editor_->blockSignals(false);
+        }
+    }
+    refreshTabTitles();
+    emit dirtyStateChanged(isDirty());
 }
 
 void CodeEditorDock::flushCurrentTabState() {

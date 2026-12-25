@@ -36,6 +36,72 @@ public:
         QString* errorOut
     );
 
+    // Pure name validation helpers (also used live by InlineNameEditor)
+    static bool validateTargetName(
+        const QString& rawName,
+        bool isFolder,
+        const QString& fallbackExt,
+        QString* normalizedOut = nullptr,
+        QString* errorOut = nullptr
+    );
+    static bool validateProjectFileName(
+        const QString& rawName,
+        const QString& fallbackExt,
+        QString* normalizedOut = nullptr,
+        QString* errorOut = nullptr
+    );
+
+    bool validateTargetRename(
+        const QString& oldTargetPath,
+        const QString& newRawName,
+        QString* newTargetPathOut = nullptr,
+        QString* errorOut = nullptr
+    ) const;
+    bool validateProjectFileRename(
+        const QString& projectDir,
+        const QString& oldFilePath,
+        const QString& newRawName,
+        QString* newFilePathOut = nullptr,
+        QString* errorOut = nullptr
+    ) const;
+    bool validateNewProjectFile(
+        const QString& projectDir,
+        const QString& rawName,
+        QString* newFilePathOut = nullptr,
+        QString* errorOut = nullptr
+    ) const;
+
+    bool canDeleteProjectFile(const QString& projectDir, const QString& filePath) const;
+
+    // Disk-level file & project management (watcher-safe: never triggers false external conflicts)
+    bool renameTarget(
+        const QString& oldTargetPath,
+        const QString& newRawName,
+        QString* newTargetPathOut = nullptr,
+        QString* errorOut = nullptr
+    );
+    bool deleteTarget(const QString& targetPath, QString* errorOut = nullptr);
+    bool renameProjectFile(
+        const QString& projectDir,
+        const QString& oldFilePath,
+        const QString& newRawName,
+        bool updateIncludes = true,
+        QString* newFilePathOut = nullptr,
+        QStringList* updatedSiblingsOut = nullptr,
+        QString* errorOut = nullptr
+    );
+    bool createProjectFile(
+        const QString& projectDir,
+        const QString& rawName,
+        QString* createdFilePathOut = nullptr,
+        QString* errorOut = nullptr
+    );
+    bool deleteProjectFile(
+        const QString& projectDir,
+        const QString& filePath,
+        QString* errorOut = nullptr
+    );
+
     void markCleanReload(const QString& absPath);
 
 signals:
@@ -48,6 +114,12 @@ private slots:
 
 private:
     static QByteArray sha256(const QByteArray& bytes);
+    static bool isSourceFileExt(const QString& extLower);
+    static bool isHeaderFileExt(const QString& extLower);
+    static bool renamePathCrossPlatform(const QString& oldPath, const QString& newPath, QString* errorOut);
+    bool isDirectChildOf(const QString& parentDir, const QString& childPath) const;
+    bool entryExistsCaseInsensitive(const QString& dirPath, const QString& fileName, const QString& ignorePath = {}) const;
+    int compilableSourceCount(const QString& projectDir) const;
     QString resolveSafePath(const QString& rawName, const QString& defaultExt) const;
     void refreshWatchedPaths();
 

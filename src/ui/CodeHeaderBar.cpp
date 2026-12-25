@@ -3,6 +3,7 @@
 #include "ui/ThemeColor.hpp"
 
 #include <QHBoxLayout>
+#include <QMenu>
 #include <QStyle>
 
 namespace cviz {
@@ -21,8 +22,15 @@ CodeHeaderBar::CodeHeaderBar(QWidget* parent)
     fileCombo_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     fileCombo_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     fileCombo_->setFixedHeight(28);
-    fileCombo_->setToolTip("Active C / C++ file or multi-file project in workspace/");
+    fileCombo_->setToolTip("Active C / C++ file or multi-file project (right-click to rename or delete)");
+    fileCombo_->setContextMenuPolicy(Qt::CustomContextMenu);
     lay->addWidget(fileCombo_, 1, Qt::AlignVCenter);
+
+    renameEdit_ = new InlineNameEditor(this);
+    renameEdit_->setMinimumWidth(86);
+    renameEdit_->setFixedHeight(26);
+    renameEdit_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    lay->addWidget(renameEdit_, 1, Qt::AlignVCenter);
 
     dirtyDot_ = new QLabel("●", this);
     dirtyDot_->setObjectName("DirtyDot");
@@ -52,7 +60,56 @@ CodeHeaderBar::CodeHeaderBar(QWidget* parent)
     connect(fileCombo_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int idx) {
         if (idx >= 0) emit targetSelected(fileCombo_->itemData(idx).toString());
     });
+    connect(fileCombo_, &QWidget::customContextMenuRequested, this, &CodeHeaderBar::onComboContextMenu);
+    connect(renameEdit_, &InlineNameEditor::committed, this, [this](const QString& newText) {
+        fileCombo_->show();
+        emit renameTargetCommitted(newText);
+    });
+    connect(renameEdit_, &InlineNameEditor::cancelled, this, [this]() {
+        fileCombo_->show();
+    });
     connect(btnRunCancel_, &QPushButton::clicked, this, &CodeHeaderBar::runOrCancelRequested);
+}
+
+void CodeHeaderBar::setActiveTargetIsProject(bool isProject) {
+    activeIsProject_ = isProject;
+}
+
+void CodeHeaderBar::beginInlineRename(
+    const QString& initialName,
+    bool selectBasenameOnly,
+    InlineNameEditor::Validator validator
+) {
+    fileCombo_->hide();
+    renameEdit_->beginEdit(initialName, selectBasenameOnly, std::move(validator), {}, true);
+}
+
+bool CodeHeaderBar::cancelInlineRename() {
+    if (renameEdit_ && renameEdit_->isEditing()) {
+        renameEdit_->cancelEdit();
+        fileCombo_->show();
+        return true;
+    }
+    return false;
+}
+
+void CodeHeaderBar::onComboContextMenu(const QPoint& pos) {
+    if (fileCombo_->count() <= 0 || currentTargetPath().isEmpty()) return;
+    const QString label = fileCombo_->currentText();
+
+    QMenu menu(this);
+    auto* actRename = menu.addAction(QStringLiteral("Rename %1").arg(label));
+    connect(actRename, &QAction::triggered, this, &CodeHeaderBar::renameTargetRequested);
+
+    if (activeIsProject_) {
+        auto* actAdd = menu.addAction(QStringLiteral("New File in Project"));
+        connect(actAdd, &QAction::triggered, this, &CodeHeaderBar::addProjectFileRequested);
+    }
+
+    menu.addSeparator();
+    auto* actDelete = menu.addAction(QStringLiteral("Delete %1 from Workspace").arg(label));
+    connect(actDelete, &QAction::triggered, this, &CodeHeaderBar::deleteTargetRequested);
+    menu.exec(fileCombo_->mapToGlobal(pos));
 }
 
 void CodeHeaderBar::setTargets(const QList<QPair<QString, QString>>& displayAndPath, const QString& activePath) {
@@ -107,6 +164,7 @@ void CodeHeaderBar::setStatusMessage(const QString& text, bool persistent, bool 
 
 void CodeHeaderBar::applyTheme(const Theme& theme) {
     theme_ = theme;
+    if (renameEdit_) renameEdit_->applyTheme(theme);
     updateIcons();
     updateStatusStyle();
 }

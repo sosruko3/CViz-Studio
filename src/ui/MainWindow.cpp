@@ -172,6 +172,31 @@ void MainWindow::setupUi() {
     connect(codeDock_, &CodeEditorDock::cursorLineChanged, this, [this](const QString& absFile, int line) {
         asmDock_->highlightEditorLine(absFile, line);
     });
+    codeDock_->setProjectFileValidators(
+        [this](const QString& oldPath, const QString& newName) -> QString {
+            const auto* isl = activeIsland();
+            if (!isl) return QStringLiteral("No active project");
+            QString err;
+            return workspaceMgr_->validateProjectFileRename(isl->targetPath, oldPath, newName, nullptr, &err)
+                       ? QString()
+                       : err;
+        },
+        [this](const QString& newName) -> QString {
+            const auto* isl = activeIsland();
+            if (!isl) return QStringLiteral("No active project");
+            QString err;
+            return workspaceMgr_->validateNewProjectFile(isl->targetPath, newName, nullptr, &err)
+                       ? QString()
+                       : err;
+        },
+        [this](const QString& filePath) -> bool {
+            const auto* isl = activeIsland();
+            return isl && workspaceMgr_->canDeleteProjectFile(isl->targetPath, filePath);
+        }
+    );
+    connect(codeDock_, &CodeEditorDock::projectFileRenameCommitted, this, &MainWindow::onProjectFileRenameCommitted);
+    connect(codeDock_, &CodeEditorDock::projectFileAddCommitted, this, &MainWindow::onProjectFileAddCommitted);
+    connect(codeDock_, &CodeEditorDock::projectFileDeleteConfirmed, this, &MainWindow::onProjectFileDeleteConfirmed);
     codeDock_->setInlineLensSettings(lensSettings_);
     connect(callStackDock_, &CallStackDock::frameSelected, this, [this](int idx) {
         if (auto* isl = activeIsland()) {
@@ -226,6 +251,29 @@ void MainWindow::setupUi() {
 void MainWindow::setupHeaderConnections() {
     connect(codeHeader_, &CodeHeaderBar::targetSelected, this, &MainWindow::onTargetSelected);
     connect(codeHeader_, &CodeHeaderBar::runOrCancelRequested, this, &MainWindow::onRunOrCancelClicked);
+    connect(codeHeader_, &CodeHeaderBar::renameTargetRequested, this, &MainWindow::onHeaderRenameTargetRequested);
+    connect(codeHeader_, &CodeHeaderBar::renameTargetCommitted, this, [this](const QString& newRawName) {
+        if (const auto* isl = activeIsland()) {
+            performTargetRename(isl->targetPath, newRawName);
+        }
+    });
+    connect(codeHeader_, &CodeHeaderBar::addProjectFileRequested, this, [this]() {
+        canvas_->wings()->setWingOpen(1, true, true);
+        codeDock_->beginInlineAddProjectFile();
+    });
+    connect(codeHeader_, &CodeHeaderBar::deleteTargetRequested, this, &MainWindow::onHeaderDeleteTargetRequested);
+
+    connect(canvas_, &WorldCanvasView::islandContextMenuRequested, this, &MainWindow::onIslandContextMenuRequested);
+    connect(canvas_, &WorldCanvasView::islandRenameCommitted, this, [this](const QString& islandId, const QString& newRawName) {
+        if (islands_.contains(islandId)) {
+            performTargetRename(islands_[islandId].targetPath, newRawName);
+        }
+    });
+    connect(canvas_, &WorldCanvasView::islandDeleteConfirmed, this, [this](const QString& islandId) {
+        if (islands_.contains(islandId)) {
+            performTargetDelete(islands_[islandId].targetPath);
+        }
+    });
 
     auto* strip = canvas_->actionStrip();
     connect(strip, &IslandActionStrip::runOrCancelRequested, this, &MainWindow::onRunOrCancelClicked);
@@ -313,6 +361,9 @@ void MainWindow::setupShortcuts() {
             cancelCreationMode();
             return;
         }
+        if (canvas_->cancelInlineActions() || (codeHeader_ && codeHeader_->cancelInlineRename())) {
+            return;
+        }
         if (canvas_->wings()->isDraggingWing()) {
             canvas_->wings()->cancelActiveDrag();
             return;
@@ -330,6 +381,12 @@ void MainWindow::setupShortcuts() {
         }
     });
     connect(shortcutMgr_, &ShortcutManager::editorEscapeRequested, this, [this]() {
+        if (codeHeader_ && codeHeader_->cancelInlineRename()) {
+            return;
+        }
+        if (codeDock_->cancelInlineActions()) {
+            return;
+        }
         if (codeDock_->isFindBarOpen()) {
             codeDock_->closeFindBar();
         } else {
@@ -522,7 +579,9 @@ void MainWindow::loadTargetIntoEditorAndApplyDirectives(IslandSession& isl) {
     settings_.applyIslandSettings(isl.settings);
     if (auto* strip = canvas_->actionStrip()) strip->syncSettings(settings_);
 
-    codeDock_->loadTargetFiles(workspaceMgr_->displayName(isl.targetPath), loaded);
+    const bool isProj = workspaceMgr_->isProjectFolder(isl.targetPath);
+    if (codeHeader_) codeHeader_->setActiveTargetIsProject(isProj);
+    codeDock_->loadTargetFiles(workspaceMgr_->displayName(isl.targetPath), loaded, isProj);
 }
 
 void MainWindow::switchActiveIslandTarget(const QString& targetPath) {

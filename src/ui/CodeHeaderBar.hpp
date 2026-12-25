@@ -1,6 +1,7 @@
 #pragma once
 
 #include "backend/ThemeManager.hpp"
+#include "ui/InlineNameEditor.hpp"
 
 #include <QComboBox>
 #include <QLabel>
@@ -26,6 +27,15 @@ public:
 
     void setTargets(const QList<QPair<QString, QString>>& displayAndPath, const QString& activePath);
     QString currentTargetPath() const;
+    void setActiveTargetIsProject(bool isProject);
+
+    void beginInlineRename(
+        const QString& initialName,
+        bool selectBasenameOnly,
+        InlineNameEditor::Validator validator
+    );
+    bool cancelInlineRename();
+    InlineNameEditor* inlineNameEditor() const { return renameEdit_; }
 
     void setDirty(bool dirty);
     void setRunning(bool running);
@@ -35,8 +45,13 @@ public:
 signals:
     void targetSelected(const QString& targetPath);
     void runOrCancelRequested();
+    void renameTargetRequested();
+    void renameTargetCommitted(const QString& newRawName);
+    void addProjectFileRequested();
+    void deleteTargetRequested();
 
 private:
+    void onComboContextMenu(const QPoint& pos);
     void updateIcons();
     void updateStatusStyle();
 
@@ -44,8 +59,10 @@ private:
     bool dirty_ = false;
     bool running_ = false;
     bool statusError_ = false;
+    bool activeIsProject_ = false;
 
     QComboBox* fileCombo_ = nullptr;
+    InlineNameEditor* renameEdit_ = nullptr;
     QLabel* dirtyDot_ = nullptr;
     QPushButton* btnRunCancel_ = nullptr;
     QLabel* statusChip_ = nullptr;

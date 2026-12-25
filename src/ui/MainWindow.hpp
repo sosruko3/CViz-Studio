@@ -59,6 +59,12 @@ private slots:
     void onBackgroundTraceFinished(const QString& islandId, const cviz::TraceResult& result);
     void onIslandSelected(const QString& islandId);
     void onIslandUnpinRequested(const QString& islandId);
+    void onIslandContextMenuRequested(const QString& islandId, const QPoint& globalPos);
+    void onHeaderRenameTargetRequested();
+    void onHeaderDeleteTargetRequested();
+    void onProjectFileRenameCommitted(const QString& oldPath, const QString& newRawName);
+    void onProjectFileAddCommitted(const QString& newRawName);
+    void onProjectFileDeleteConfirmed(const QString& filePath);
     void onOpenSettings();
     void onPlayTimerTick();
 
@@ -102,6 +108,8 @@ private:
     bool loadWorldFromFile(const QString& jsonPath);
     void unfocusActiveIsland();
     IslandSession* ensureActiveIslandForAction();
+    void performTargetRename(const QString& oldTargetPath, const QString& newRawName);
+    void performTargetDelete(const QString& targetPath);
 
     // Canvas interactivity & lifecycle navigation (implemented in MainWindowSelection.cpp)
     void onNodeClicked(const QString& islandId, const QString& nodeAddr, const QString& structName);

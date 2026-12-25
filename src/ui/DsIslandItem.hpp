@@ -93,6 +93,7 @@ signals:
     void selected(const QString& islandId);
     void focusRequested(const QString& islandId);
     void unpinRequested(const QString& islandId);
+    void titleBarContextMenuRequested(const QString& islandId, const QPoint& globalPos);
     void geometryChanged(const QString& islandId);
     void visualGeometryChanged(const QString& islandId);
     void nodeClicked(const QString& islandId, const QString& nodeAddr, const QString& structName);
@@ -108,6 +109,7 @@ protected:
     void mouseMoveEvent(QGraphicsSceneMouseEvent* event) override;
     void mouseReleaseEvent(QGraphicsSceneMouseEvent* event) override;
     void mouseDoubleClickEvent(QGraphicsSceneMouseEvent* event) override;
+    void contextMenuEvent(QGraphicsSceneContextMenuEvent* event) override;
 
 private:
     struct AnimNodeState {

@@ -6,6 +6,7 @@
 #include "ui/AppSettingsStore.hpp"
 #include "ui/CxxCodeEditor.hpp"
 #include "ui/FindReplaceBar.hpp"
+#include "ui/InlineNameEditor.hpp"
 #include "ui/TreeSitterCppLexer.hpp"
 
 #include <QFrame>
@@ -17,6 +18,7 @@
 #include <QVBoxLayout>
 #include <QWidget>
 #include <Qsci/qsciapis.h>
+#include <functional>
 
 namespace cviz {
 
@@ -31,8 +33,34 @@ public:
     // Load either a single file or a multi-file project list (path -> content)
     void loadTargetFiles(
         const QString& targetName,
-        const QList<QPair<QString, QString>>& filesAndContents
+        const QList<QPair<QString, QString>>& filesAndContents,
+        bool isProjectFolder = false
     );
+
+    // Incremental state-preserving updates for inline workspace/project file management
+    void applyTargetRenamed(
+        const QString& oldTargetPath,
+        const QString& newTargetPath,
+        const QString& newDisplayTitle
+    );
+    void applyProjectFileRenamed(
+        const QString& oldPath,
+        const QString& newPath,
+        const QList<QPair<QString, QString>>& updatedSiblingsContent
+    );
+    void applyProjectFileAdded(const QString& newPath, const QString& content);
+    void applyProjectFileRemoved(const QString& oldPath);
+
+    void setProjectFileValidators(
+        std::function<QString(const QString& oldPath, const QString& newName)> renameValidator,
+        std::function<QString(const QString& newName)> addValidator,
+        std::function<bool(const QString& filePath)> canDeleteFile
+    );
+    void beginInlineAddProjectFile();
+    void beginInlineRenameProjectFile(const QString& absPath);
+    void showInlineDeleteConfirm(const QString& promptText, std::function<void()> onConfirm);
+    void hideInlineDeleteConfirm();
+    bool cancelInlineActions();
 
     QMap<QString, QString> allFileContents() const;
     QString currentFilePath() const { return activeFilePath_; }
@@ -56,11 +84,15 @@ public:
     void focusEditor();
     CxxCodeEditor* editorWidget() const { return editor_; }
     TreeSitterCppLexer* lexer() const { return lexer_; }
+    InlineNameEditor* inlineNameEditor() const { return tabInlineEdit_; }
 
 signals:
     void saveAndRunRequested(const QMap<QString, QString>& allModifiedOrCurrent);
     void dirtyStateChanged(bool dirty);
     void cursorLineChanged(const QString& absFile, int lineNumber);
+    void projectFileRenameCommitted(const QString& oldPath, const QString& newRawName);
+    void projectFileAddCommitted(const QString& newRawName);
+    void projectFileDeleteConfirmed(const QString& filePath);
 
 protected:
 private:
@@ -94,6 +126,11 @@ private:
     void flushCurrentTabState();
     void switchToFileTab(const QString& absPath, bool updateTabBar = true);
     void refreshTabTitles();
+    void onTabContextMenu(const QPoint& pos);
+    void updateTabBarVisibility();
+    void styleDeleteBanner();
+
+    enum class TabInlineMode { None, RenameTab, AddFile };
 
     struct LineLeakGroup {
         int count = 0;
@@ -105,7 +142,15 @@ private:
     QString activeFilePath_;
     QString pendingConflictFile_;
     QString pendingDiskContent_;
+    bool isProjectFolder_ = false;
     Theme theme_;
+
+    TabInlineMode tabInlineMode_ = TabInlineMode::None;
+    QString tabInlineOldPath_;
+    std::function<QString(const QString&, const QString&)> renameValidator_;
+    std::function<QString(const QString&)> addValidator_;
+    std::function<bool(const QString&)> canDeleteFile_;
+    std::function<void()> pendingDeleteAction_;
 
     QMap<QString, TabBuffer> buffers_;
     QStringList tabOrder_;
@@ -120,7 +165,15 @@ private:
     bool lensesStale_ = false;
 
     QVBoxLayout* rootLay_ = nullptr;
+    QWidget* tabBarRow_ = nullptr;
     QTabBar* fileTabBar_ = nullptr;
+    QPushButton* btnAddProjectFile_ = nullptr;
+    InlineNameEditor* tabInlineEdit_ = nullptr;
+
+    QFrame* deleteBanner_ = nullptr;
+    QLabel* deleteBannerLbl_ = nullptr;
+    QPushButton* btnConfirmDelete_ = nullptr;
+    QPushButton* btnCancelDelete_ = nullptr;
 
     QFrame* conflictBanner_ = nullptr;
     QLabel* conflictLbl_ = nullptr;

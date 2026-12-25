@@ -3,6 +3,7 @@
 #include "ui/IconFactory.hpp"
 #include "ui/ThemeColor.hpp"
 
+#include <QHBoxLayout>
 #include <QInputDevice>
 #include <QMouseEvent>
 #include <QNativeGestureEvent>
@@ -90,6 +91,43 @@ WorldCanvasView::WorldCanvasView(QWidget* parent)
     lay->addWidget(emptyTitle_);
     lay->addWidget(emptySub_);
     emptyOverlay_->hide();
+
+    // Viewport-anchored inline rename & delete confirm overlays for islands (zero popups)
+    islandRenameEdit_ = new InlineNameEditor(viewport());
+    connect(islandRenameEdit_, &InlineNameEditor::committed, this, [this](const QString& newText) {
+        const QString iid = renamingIslandId_;
+        renamingIslandId_.clear();
+        if (!iid.isEmpty()) emit islandRenameCommitted(iid, newText);
+    });
+    connect(islandRenameEdit_, &InlineNameEditor::cancelled, this, [this]() {
+        renamingIslandId_.clear();
+    });
+
+    deletePill_ = new QFrame(viewport());
+    deletePill_->setObjectName("IslandDeleteConfirmPill");
+    auto* pillLay = new QHBoxLayout(deletePill_);
+    pillLay->setContentsMargins(10, 5, 8, 5);
+    pillLay->setSpacing(6);
+    deletePillLbl_ = new QLabel(deletePill_);
+    deletePillConfirmBtn_ = new QPushButton("Delete", deletePill_);
+    deletePillConfirmBtn_->setObjectName("DangerPillButton");
+    deletePillConfirmBtn_->setCursor(Qt::PointingHandCursor);
+    deletePillCancelBtn_ = new QPushButton("Cancel", deletePill_);
+    deletePillCancelBtn_->setCursor(Qt::PointingHandCursor);
+    pillLay->addWidget(deletePillLbl_);
+    pillLay->addWidget(deletePillConfirmBtn_);
+    pillLay->addWidget(deletePillCancelBtn_);
+    deletePill_->hide();
+    connect(deletePillConfirmBtn_, &QPushButton::clicked, this, [this]() {
+        const QString iid = deletingIslandId_;
+        deletingIslandId_.clear();
+        deletePill_->hide();
+        if (!iid.isEmpty()) emit islandDeleteConfirmed(iid);
+    });
+    connect(deletePillCancelBtn_, &QPushButton::clicked, this, [this]() {
+        deletingIslandId_.clear();
+        deletePill_->hide();
+    });
 }
 
 DsIslandItem* WorldCanvasView::addOrGetIsland(const QString& id, const QString& title, const QString& targetPath) {
@@ -120,6 +158,7 @@ DsIslandItem* WorldCanvasView::addOrGetIsland(const QString& id, const QString& 
         fitActiveIsland(true);
     });
     connect(item, &DsIslandItem::unpinRequested, this, &WorldCanvasView::islandUnpinRequested);
+    connect(item, &DsIslandItem::titleBarContextMenuRequested, this, &WorldCanvasView::islandContextMenuRequested);
     connect(item, &DsIslandItem::geometryChanged, this, [this](const QString&) {
         repositionOverlays();
         emit worldGeometryChanged();
@@ -157,6 +196,9 @@ DsIslandItem* WorldCanvasView::island(const QString& id) const {
 }
 
 void WorldCanvasView::removeIsland(const QString& id) {
+    if (renamingIslandId_ == id || deletingIslandId_ == id) {
+        cancelInlineActions();
+    }
     auto* item = islands_.take(id);
     if (!item) return;
     minimapColorSlots_.remove(id);
@@ -171,6 +213,7 @@ void WorldCanvasView::removeIsland(const QString& id) {
 }
 
 void WorldCanvasView::clearIslands() {
+    cancelInlineActions();
     camAnim_.stop();
     endIslandCreationPreview(false, false);
     for (auto* it : islands_) {
@@ -492,6 +535,10 @@ void WorldCanvasView::setTheme(const Theme& theme) {
     if (backToContentBtn_) {
         backToContentBtn_->setIcon(makeUiIcon(UiIcon::CornerUpLeft, themeColor(theme, "text0", QColor("#f8fafc")), 13));
     }
+    if (islandRenameEdit_) {
+        islandRenameEdit_->applyTheme(theme);
+    }
+    styleInlineDeletePill();
     viewport()->update();
 }
 
@@ -1062,7 +1109,85 @@ void WorldCanvasView::wheelEvent(QWheelEvent* event) {
     event->accept();
 }
 
+void WorldCanvasView::styleInlineDeletePill() {
+    if (!deletePill_) return;
+    const QColor red = themeColor(theme_, "red", QColor("#ef4444"));
+    const QColor bg = themeColor(theme_, "bg1", QColor("#111827"));
+    const QColor text0 = themeColor(theme_, "text0", QColor("#f1f5f9"));
+    const QColor dangerFg = contrastForeground(red);
+    deletePill_->setStyleSheet(QStringLiteral(
+        "QFrame#IslandDeleteConfirmPill { background-color: %1; border: 1.5px solid %2; border-radius: 6px; }"
+        "QFrame#IslandDeleteConfirmPill QLabel { color: %3; font-size: 12px; }"
+        "QPushButton#DangerPillButton { background-color: %2; color: %4; border: none; "
+        "border-radius: 4px; padding: 3px 10px; font-weight: 600; }"
+        "QPushButton#DangerPillButton:hover { background-color: %5; }"
+    ).arg(bg.name(), red.name(), text0.name(), dangerFg.name(), red.lighter(112).name()));
+}
+
+void WorldCanvasView::beginInlineIslandRename(
+    const QString& islandId,
+    const QString& initialName,
+    bool selectBasenameOnly,
+    InlineNameEditor::Validator validator
+) {
+    auto* item = islands_.value(islandId, nullptr);
+    if (!item || !islandRenameEdit_) return;
+    cancelInlineActions();
+    renamingIslandId_ = islandId;
+
+    const QRectF tbScene = item->titleBarSceneRect();
+    const QPoint tl = mapFromScene(tbScene.topLeft());
+    const QPoint br = mapFromScene(tbScene.bottomRight());
+    const int vpW = std::max(200, viewport()->width());
+    const int vpH = std::max(80, viewport()->height());
+    const int w = std::clamp(br.x() - tl.x() - 48, 170, std::min(320, vpW - 16));
+    const int h = 26;
+    const int x = std::clamp(tl.x() + 8, 8, std::max(8, vpW - w - 8));
+    const int y = std::clamp(tl.y() + std::max(0, (br.y() - tl.y() - h) / 2), 8, std::max(8, vpH - h - 8));
+    islandRenameEdit_->setGeometry(x, y, w, h);
+    islandRenameEdit_->beginEdit(initialName, selectBasenameOnly, std::move(validator), {}, true);
+}
+
+void WorldCanvasView::showInlineIslandDeleteConfirm(const QString& islandId, const QString& label) {
+    auto* item = islands_.value(islandId, nullptr);
+    if (!item || !deletePill_) return;
+    cancelInlineActions();
+    deletingIslandId_ = islandId;
+
+    deletePillLbl_->setText(QStringLiteral("Delete %1 permanently?").arg(label));
+    styleInlineDeletePill();
+    deletePill_->adjustSize();
+
+    const QRectF tbScene = item->titleBarSceneRect();
+    const QPoint tl = mapFromScene(tbScene.topLeft());
+    const int vpW = std::max(240, viewport()->width());
+    const int vpH = std::max(80, viewport()->height());
+    const int w = deletePill_->width();
+    const int h = deletePill_->height();
+    const int x = std::clamp(tl.x() + 6, 8, std::max(8, vpW - w - 8));
+    const int y = std::clamp(tl.y() + 2, 8, std::max(8, vpH - h - 8));
+    deletePill_->move(x, y);
+    deletePill_->show();
+    deletePill_->raise();
+}
+
+bool WorldCanvasView::cancelInlineActions() {
+    bool did = false;
+    if (islandRenameEdit_ && islandRenameEdit_->isEditing()) {
+        renamingIslandId_.clear();
+        islandRenameEdit_->cancelEdit();
+        did = true;
+    }
+    if (deletePill_ && deletePill_->isVisible()) {
+        deletingIslandId_.clear();
+        deletePill_->hide();
+        did = true;
+    }
+    return did;
+}
+
 void WorldCanvasView::mousePressEvent(QMouseEvent* event) {
+    cancelInlineActions();
     pressedOnInteractiveItem_ = false;
     if (event->button() == Qt::MiddleButton) {
         panning_ = true;

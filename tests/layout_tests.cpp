@@ -1969,6 +1969,163 @@ void testTreeSitterHighlightingAndFolding() {
     CHECK(ed->text(1).trimmed() == "int x = ();"); // auto-inserted ')'
 }
 
+void testFileManagementOperations() {
+    QTemporaryDir tmpWs;
+    CHECK(tmpWs.isValid());
+    const QString tplDir = QStringLiteral(CVIZ_SOURCE_DIR) + "/resources/templates";
+    WorkspaceManager ws(tmpWs.path(), tplDir);
+
+    int externalModCount = 0;
+    QObject::connect(&ws, &WorkspaceManager::fileModifiedExternally, [&externalModCount]() {
+        ++externalModCount;
+    });
+
+    // 1) Standalone target rename: normal, .c -> .cpp, case-only, and invalid/reserved rejections
+    QString createdC;
+    QString err;
+    CHECK(ws.createTargetFromTemplate("demo.c", "blank_c", &createdC, &err));
+    CHECK(QFileInfo::exists(createdC));
+
+    QString renamedC;
+    CHECK(ws.renameTarget(createdC, "alpha", &renamedC, &err)); // omits ext -> keeps .c
+    CHECK(QFileInfo(renamedC).fileName() == "alpha.c");
+    CHECK(!QFileInfo::exists(createdC));
+    CHECK(QFileInfo::exists(renamedC));
+
+    // Case-only rename (alpha.c -> Alpha.c)
+    QString casedC;
+    CHECK(ws.renameTarget(renamedC, "Alpha.c", &casedC, &err));
+    CHECK(QFileInfo(casedC).fileName() == "Alpha.c");
+    CHECK(QFileInfo::exists(casedC));
+
+    // Extension switch (.c -> .cpp)
+    QString switchedCpp;
+    CHECK(ws.renameTarget(casedC, "alpha_cpp.cpp", &switchedCpp, &err));
+    CHECK(QFileInfo(switchedCpp).fileName() == "alpha_cpp.cpp");
+    CHECK(QFileInfo::exists(switchedCpp));
+
+    // Reject invalid/reserved/bad-extension/collision names
+    CHECK(!ws.renameTarget(switchedCpp, "CON.c", nullptr, &err));
+    CHECK(!ws.renameTarget(switchedCpp, "notes.txt", nullptr, &err));
+    CHECK(!ws.renameTarget(switchedCpp, "sub/file.c", nullptr, &err));
+    CHECK(!ws.renameTarget(switchedCpp, ".hidden.c", nullptr, &err));
+
+    QString secondC;
+    CHECK(ws.createTargetFromTemplate("other.c", "blank_c", &secondC, &err));
+    CHECK(!ws.renameTarget(switchedCpp, "other.c", nullptr, &err));
+
+    // 2) Multi-file project folder rename + internal header rename with #include rewrite
+    QString projDir;
+    CHECK(ws.createTargetFromTemplate("my_list", "multi_proj", &projDir, &err));
+    CHECK(ws.isProjectFolder(projDir));
+    CHECK(ws.setActiveTarget(projDir));
+
+    QString renamedProj;
+    CHECK(ws.renameTarget(projDir, "queue_proj", &renamedProj, &err));
+    CHECK(QFileInfo(renamedProj).fileName() == "queue_proj");
+    CHECK(ws.isProjectFolder(renamedProj));
+    CHECK(ws.activeTarget() == renamedProj);
+
+    const QString oldHeader = QDir(renamedProj).filePath("list_helper.h");
+    const QString mainFile = QDir(renamedProj).filePath("main.c");
+    const QString helperC = QDir(renamedProj).filePath("list_helper.c");
+    CHECK(QFileInfo::exists(oldHeader));
+
+    QString newHeader;
+    QStringList updatedSiblings;
+    CHECK(ws.renameProjectFile(renamedProj, oldHeader, "queue_ops.h", true, &newHeader, &updatedSiblings, &err));
+    CHECK(QFileInfo(newHeader).fileName() == "queue_ops.h");
+    CHECK(updatedSiblings.size() == 2);
+    CHECK(ws.readFileContent(mainFile).contains("#include \"queue_ops.h\""));
+    CHECK(!ws.readFileContent(mainFile).contains("#include \"list_helper.h\""));
+    CHECK(ws.readFileContent(helperC).contains("#include \"queue_ops.h\""));
+
+    // 3) Add & delete files inside project (including starter content & last-source guard)
+    QString addedHeader;
+    CHECK(ws.createProjectFile(renamedProj, "node_types.h", &addedHeader, &err));
+    CHECK(ws.readFileContent(addedHeader).startsWith("#pragma once"));
+
+    QString addedSource;
+    CHECK(ws.createProjectFile(renamedProj, "node_types.c", &addedSource, &err));
+    CHECK(ws.readFileContent(addedSource).contains("#include \"node_types.h\""));
+
+    CHECK(ws.deleteProjectFile(renamedProj, addedSource, &err));
+    CHECK(ws.deleteProjectFile(renamedProj, helperC, &err));
+    // Now main.c is the only compilable source file -> cannot delete or rename to .h!
+    CHECK(!ws.canDeleteProjectFile(renamedProj, mainFile));
+    CHECK(!ws.deleteProjectFile(renamedProj, mainFile, &err));
+    CHECK(!ws.renameProjectFile(renamedProj, mainFile, "main.h", false, nullptr, nullptr, &err));
+
+    // Pump event loop past watcher debounce -> zero false external-edit notifications
+    QEventLoop waitLoop;
+    QTimer::singleShot(180, &waitLoop, &QEventLoop::quit);
+    waitLoop.exec();
+    CHECK(externalModCount == 0);
+
+    // 4) InlineNameEditor live visual validation & commit/block behavior
+    InlineNameEditor inlineEd;
+    QString committedVal;
+    int cancelCount = 0;
+    QObject::connect(&inlineEd, &InlineNameEditor::committed, [&committedVal](const QString& v) {
+        committedVal = v;
+    });
+    QObject::connect(&inlineEd, &InlineNameEditor::cancelled, [&cancelCount]() {
+        ++cancelCount;
+    });
+
+    inlineEd.beginEdit(
+        "list_helper.h",
+        true,
+        [&ws, &renamedProj, &newHeader](const QString& cand) -> QString {
+            QString vErr;
+            return ws.validateProjectFileRename(renamedProj, newHeader, cand, nullptr, &vErr) ? QString() : vErr;
+        }
+    );
+    CHECK(inlineEd.selectedText() == "list_helper");
+    CHECK(!inlineEd.isInvalid());
+
+    // Invalid extension turns editor invalid and blocks Enter commit
+    inlineEd.setText("bad.txt");
+    CHECK(inlineEd.isInvalid());
+    QKeyEvent enterBad(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+    QApplication::sendEvent(&inlineEd, &enterBad);
+    CHECK(inlineEd.isEditing());
+    CHECK(committedVal.isEmpty());
+
+    // Valid name clears invalid state and commits on Enter
+    inlineEd.setText("queue_v2.h");
+    CHECK(!inlineEd.isInvalid());
+    QKeyEvent enterOk(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+    QApplication::sendEvent(&inlineEd, &enterOk);
+    CHECK(!inlineEd.isEditing());
+    CHECK(committedVal == "queue_v2.h");
+
+    // 5) CodeEditorDock incremental tab updates + TreeSitter language mode update
+    CodeEditorDock dock;
+    dock.loadTargetFiles(
+        ws.displayName(renamedProj),
+        {{mainFile, ws.readFileContent(mainFile)}, {newHeader, ws.readFileContent(newHeader)}},
+        true
+    );
+    CHECK(dock.lexer()->languageMode() == TreeSitterCppLexer::LanguageMode::C);
+    const QString renamedCppMain = QDir(renamedProj).filePath("main.cpp");
+    dock.applyProjectFileRenamed(mainFile, renamedCppMain, {});
+    CHECK(dock.currentFilePath() == renamedCppMain);
+    CHECK(dock.lexer()->languageMode() == TreeSitterCppLexer::LanguageMode::Cpp);
+
+    const QString extraH = QDir(renamedProj).filePath("extra.hpp");
+    dock.applyProjectFileAdded(extraH, "#pragma once\n\n");
+    CHECK(dock.currentFilePath() == extraH);
+    dock.applyProjectFileRemoved(extraH);
+    CHECK(dock.currentFilePath() != extraH);
+
+    // 6) Delete standalone file and project folder targets
+    CHECK(ws.deleteTarget(switchedCpp, &err));
+    CHECK(!QFileInfo::exists(switchedCpp));
+    CHECK(ws.deleteTarget(renamedProj, &err));
+    CHECK(!QFileInfo::exists(renamedProj));
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -1995,6 +2152,7 @@ int main(int argc, char** argv) {
     testWindowsCompatibility();
     testEndToEndCppStlTrace();
     testTreeSitterHighlightingAndFolding();
+    testFileManagementOperations();
     std::printf("All layout_tests passed!\n");
     return 0;
 }

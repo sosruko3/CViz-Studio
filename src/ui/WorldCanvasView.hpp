@@ -6,12 +6,14 @@
 #include "ui/CanvasSelectionHud.hpp"
 #include "ui/DsIslandItem.hpp"
 #include "ui/GhostIslandItem.hpp"
+#include "ui/InlineNameEditor.hpp"
 #include "ui/PerfOverlayWidget.hpp"
 #include "ui/SmoothAnimator.hpp"
 #include "ui/WingOverlayManager.hpp"
 #include "ui/WorldMinimapWidget.hpp"
 
 #include <QElapsedTimer>
+#include <QFrame>
 #include <QGraphicsScene>
 #include <QGraphicsView>
 #include <QLabel>
@@ -84,6 +86,16 @@ public:
     void zoomByStep(int direction);
     void repositionOverlays();
 
+    void beginInlineIslandRename(
+        const QString& islandId,
+        const QString& initialName,
+        bool selectBasenameOnly,
+        InlineNameEditor::Validator validator
+    );
+    void showInlineIslandDeleteConfirm(const QString& islandId, const QString& label);
+    bool cancelInlineActions();
+    InlineNameEditor* islandRenameEditor() const { return islandRenameEdit_; }
+
 public slots:
     void fitActiveIsland(bool smooth = true);
     void autoPanForWingChange(int wingIndex, bool opened);
@@ -91,6 +103,9 @@ public slots:
 signals:
     void islandSelected(const QString& islandId);
     void islandUnpinRequested(const QString& islandId);
+    void islandContextMenuRequested(const QString& islandId, const QPoint& globalPos);
+    void islandRenameCommitted(const QString& islandId, const QString& newRawName);
+    void islandDeleteConfirmed(const QString& islandId);
     void worldGeometryChanged();
     void emptyCanvasClicked();
     void zoomedOutUnfocusRequested();
@@ -131,6 +146,7 @@ private:
     void updateVoidPillAndMinimap();
     void showOverlayMessage(const QString& title, const QString& subtitle, bool isError);
     void hideOverlayMessage();
+    void styleInlineDeletePill();
 
     QGraphicsScene scene_;
     QMap<QString, DsIslandItem*> islands_;
@@ -180,6 +196,14 @@ private:
     qreal preCreateScale_ = 1.0;
     QPointF preCreateCenter_;
     bool preCreateAutoFit_ = true;
+
+    InlineNameEditor* islandRenameEdit_ = nullptr;
+    QString renamingIslandId_;
+    QFrame* deletePill_ = nullptr;
+    QLabel* deletePillLbl_ = nullptr;
+    QPushButton* deletePillConfirmBtn_ = nullptr;
+    QPushButton* deletePillCancelBtn_ = nullptr;
+    QString deletingIslandId_;
 };
 
 } // namespace cviz

@@ -3,6 +3,8 @@
 #include <QDir>
 #include <QFile>
 #include <QFileDialog>
+#include <QFileInfo>
+#include <QMenu>
 #include <QMessageBox>
 #include <algorithm>
 
@@ -399,6 +401,305 @@ void MainWindow::onClearWorld() {
         switchActiveIslandTarget(keepTarget);
     }
     saveDefaultWorld();
+}
+
+void MainWindow::onIslandContextMenuRequested(const QString& islandId, const QPoint& globalPos) {
+    if (!islands_.contains(islandId)) return;
+    const IslandSession& ses = islands_[islandId];
+    const QString targetPath = ses.targetPath;
+    const bool isProj = workspaceMgr_->isProjectFolder(targetPath);
+    const QString display = workspaceMgr_->displayName(targetPath);
+
+    QMenu menu(this);
+    auto* actRename = menu.addAction(QStringLiteral("Rename %1").arg(display));
+    connect(actRename, &QAction::triggered, this, [this, islandId, targetPath, isProj]() {
+        const QString initial = QFileInfo(targetPath).fileName();
+        auto validator = [this, targetPath](const QString& candidate) -> QString {
+            QString err;
+            return workspaceMgr_->validateTargetRename(targetPath, candidate, nullptr, &err) ? QString() : err;
+        };
+        canvas_->beginInlineIslandRename(islandId, initial, !isProj, std::move(validator));
+    });
+
+    if (isProj) {
+        auto* actAdd = menu.addAction(QStringLiteral("New File in Project"));
+        connect(actAdd, &QAction::triggered, this, [this, islandId]() {
+            onIslandSelected(islandId);
+            canvas_->wings()->setWingOpen(1, true, true);
+            codeDock_->beginInlineAddProjectFile();
+        });
+    }
+
+    menu.addSeparator();
+    if (islands_.size() > 1) {
+        auto* actUnpin = menu.addAction(QStringLiteral("Unpin from World Map"));
+        connect(actUnpin, &QAction::triggered, this, [this, islandId]() {
+            onIslandUnpinRequested(islandId);
+        });
+    }
+    auto* actDelete = menu.addAction(QStringLiteral("Delete %1 from Workspace").arg(display));
+    connect(actDelete, &QAction::triggered, this, [this, islandId, display]() {
+        canvas_->showInlineIslandDeleteConfirm(islandId, display);
+    });
+
+    menu.exec(globalPos);
+}
+
+void MainWindow::onHeaderRenameTargetRequested() {
+    const auto* isl = activeIsland();
+    if (!isl || !codeHeader_) return;
+    const QString targetPath = isl->targetPath;
+    const bool isProj = workspaceMgr_->isProjectFolder(targetPath);
+    const QString initial = QFileInfo(targetPath).fileName();
+    auto validator = [this, targetPath](const QString& candidate) -> QString {
+        QString err;
+        return workspaceMgr_->validateTargetRename(targetPath, candidate, nullptr, &err) ? QString() : err;
+    };
+    codeHeader_->beginInlineRename(initial, !isProj, std::move(validator));
+}
+
+void MainWindow::onHeaderDeleteTargetRequested() {
+    const auto* isl = activeIsland();
+    if (!isl || !codeDock_) return;
+    const QString targetPath = isl->targetPath;
+    const QString display = workspaceMgr_->displayName(targetPath);
+    codeDock_->showInlineDeleteConfirm(
+        QStringLiteral("Delete %1 permanently from workspace?").arg(display),
+        [this, targetPath]() { performTargetDelete(targetPath); }
+    );
+}
+
+void MainWindow::performTargetRename(const QString& oldTargetPath, const QString& newRawName) {
+    const QString cleanOld = QDir::cleanPath(QFileInfo(oldTargetPath).absoluteFilePath());
+    const auto* act = activeIsland();
+    const bool wasActiveTarget = act && QDir::cleanPath(QFileInfo(act->targetPath).absoluteFilePath()) == cleanOld;
+    if (wasActiveTarget) {
+        autoSaveCurrentIfDirty();
+    }
+    if (traceCtrl_->isRunning()) {
+        traceCtrl_->cancel();
+    }
+
+    const bool wasFolder = workspaceMgr_->isProjectFolder(cleanOld);
+    const QString oldExt = wasFolder ? QString() : QFileInfo(cleanOld).suffix().toLower();
+
+    QString newTargetPath;
+    QString err;
+    if (!workspaceMgr_->renameTarget(cleanOld, newRawName, &newTargetPath, &err)) {
+        if (codeHeader_) codeHeader_->setStatusMessage(err.isEmpty() ? QStringLiteral("Rename failed") : err, false, true);
+        return;
+    }
+
+    const QString newTitle = workspaceMgr_->displayName(newTargetPath);
+    for (auto it = islands_.begin(); it != islands_.end(); ++it) {
+        if (QDir::cleanPath(QFileInfo(it.value().targetPath).absoluteFilePath()) == cleanOld) {
+            it.value().targetPath = newTargetPath;
+            it.value().title = newTitle;
+            if (auto* item = canvas_->island(it.key())) {
+                item->setTitle(newTitle);
+                item->setTargetPath(newTargetPath);
+            }
+        }
+    }
+    o2AsmCache_.clear();
+
+    if (wasActiveTarget) {
+        codeDock_->applyTargetRenamed(cleanOld, newTargetPath, newTitle);
+        if (codeHeader_) codeHeader_->setActiveTargetIsProject(workspaceMgr_->isProjectFolder(newTargetPath));
+    }
+
+    onTargetsListChanged(workspaceMgr_->listTargets());
+    saveDefaultWorld();
+
+    if (codeHeader_) {
+        codeHeader_->setStatusMessage(
+            QStringLiteral("Renamed to %1").arg(QFileInfo(newTargetPath).fileName()),
+            false,
+            false
+        );
+    }
+
+    // Re-trace if a standalone file switched language extension (.c <-> .cpp)
+    if (!wasFolder && wasActiveTarget && QFileInfo(newTargetPath).suffix().toLower() != oldExt) {
+        if (auto* isl = activeIsland()) {
+            triggerForegroundTrace(*isl);
+        }
+    }
+}
+
+void MainWindow::performTargetDelete(const QString& targetPath) {
+    const QString cleanTarget = QDir::cleanPath(QFileInfo(targetPath).absoluteFilePath());
+    const QString deletedName = QFileInfo(cleanTarget).fileName();
+
+    if (traceCtrl_->isRunning()) {
+        traceCtrl_->cancel();
+    }
+    pausePlayback();
+
+    QString err;
+    if (!workspaceMgr_->deleteTarget(cleanTarget, &err)) {
+        if (codeHeader_) codeHeader_->setStatusMessage(err.isEmpty() ? QStringLiteral("Delete failed") : err, false, true);
+        return;
+    }
+
+    o2AsmCache_.clear();
+
+    QStringList doomedIslands;
+    for (auto it = islands_.cbegin(); it != islands_.cend(); ++it) {
+        if (QDir::cleanPath(QFileInfo(it.value().targetPath).absoluteFilePath()) == cleanTarget) {
+            doomedIslands.push_back(it.key());
+        }
+    }
+
+    const bool activeRemoved = doomedIslands.contains(activeIslandId_);
+    for (const QString& id : doomedIslands) {
+        islands_.remove(id);
+        canvas_->removeIsland(id);
+        if (lastActiveIslandId_ == id) lastActiveIslandId_.clear();
+        if (activeIslandId_ == id) activeIslandId_.clear();
+    }
+
+    const QStringList remainingTargets = workspaceMgr_->listTargets();
+    if (!islands_.isEmpty()) {
+        if (lastActiveIslandId_.isEmpty()) {
+            lastActiveIslandId_ = islands_.keys().first();
+        }
+        if (activeRemoved) {
+            activeIslandId_ = islands_.keys().first();
+            lastActiveIslandId_ = activeIslandId_;
+            canvas_->setActiveIsland(activeIslandId_);
+            if (auto* isl = activeIsland()) {
+                loadTargetIntoEditorAndApplyDirectives(*isl);
+                if (isl->trace.has_value()) {
+                    extractDiscoveredSchema(*isl->trace);
+                    syncTraceXRayDocks(*isl);
+                    renderActiveIsland(false);
+                } else {
+                    syncTraceXRayDocks(*isl);
+                    refreshActiveSelection();
+                    triggerForegroundTrace(*isl);
+                }
+            }
+        }
+        if (islands_.size() == 1) {
+            worldModeActive_ = false;
+            if (auto* onlyItem = canvas_->island(activeIslandId_)) {
+                onlyItem->setPos(0, 0);
+            }
+            canvas_->fitActiveIsland(true);
+        }
+    } else if (!remainingTargets.isEmpty()) {
+        worldModeActive_ = false;
+        const QString nextTarget = remainingTargets.first();
+        const QString id = QStringLiteral("island-1");
+        nextIslandSeq_ = 2;
+        IslandSession ses;
+        ses.id = id;
+        ses.title = workspaceMgr_->displayName(nextTarget);
+        ses.targetPath = nextTarget;
+        ses.settings = settings_.toIslandSettings(LangStandard::Auto);
+        islands_.insert(id, ses);
+        activeIslandId_ = id;
+        lastActiveIslandId_ = id;
+        canvas_->addOrGetIsland(id, ses.title, nextTarget);
+        canvas_->setActiveIsland(id);
+        switchActiveIslandTarget(nextTarget);
+    } else {
+        worldModeActive_ = false;
+        activeIslandId_.clear();
+        lastActiveIslandId_.clear();
+        codeDock_->loadTargetFiles({}, {}, false);
+        if (codeHeader_) {
+            codeHeader_->setActiveTargetIsProject(false);
+            codeHeader_->setDirty(false);
+        }
+        refreshActiveSelection();
+    }
+
+    onTargetsListChanged(remainingTargets);
+    saveDefaultWorld();
+    if (codeHeader_) {
+        codeHeader_->setStatusMessage(QStringLiteral("Deleted %1").arg(deletedName), false, false);
+    }
+}
+
+void MainWindow::onProjectFileRenameCommitted(const QString& oldPath, const QString& newRawName) {
+    auto* isl = activeIsland();
+    if (!isl || !workspaceMgr_->isProjectFolder(isl->targetPath)) return;
+
+    autoSaveCurrentIfDirty();
+    if (traceCtrl_->isRunning()) {
+        traceCtrl_->cancel();
+    }
+
+    QString newPath;
+    QStringList updatedSiblings;
+    QString err;
+    if (!workspaceMgr_->renameProjectFile(isl->targetPath, oldPath, newRawName, true, &newPath, &updatedSiblings, &err)) {
+        if (codeHeader_) codeHeader_->setStatusMessage(err.isEmpty() ? QStringLiteral("Rename failed") : err, false, true);
+        return;
+    }
+
+    QList<QPair<QString, QString>> siblingContents;
+    siblingContents.reserve(updatedSiblings.size());
+    for (const QString& sib : updatedSiblings) {
+        siblingContents.push_back({sib, workspaceMgr_->readFileContent(sib)});
+    }
+    codeDock_->applyProjectFileRenamed(oldPath, newPath, siblingContents);
+    o2AsmCache_.clear();
+
+    if (codeHeader_) {
+        const QString newName = QFileInfo(newPath).fileName();
+        const QString msg = updatedSiblings.isEmpty()
+            ? QStringLiteral("Renamed to %1").arg(newName)
+            : QStringLiteral("Renamed to %1 (%2 #include%3 updated)")
+                  .arg(newName)
+                  .arg(updatedSiblings.size())
+                  .arg(updatedSiblings.size() == 1 ? "" : "s");
+        codeHeader_->setStatusMessage(msg, false, false);
+    }
+}
+
+void MainWindow::onProjectFileAddCommitted(const QString& newRawName) {
+    auto* isl = activeIsland();
+    if (!isl || !workspaceMgr_->isProjectFolder(isl->targetPath)) return;
+
+    autoSaveCurrentIfDirty();
+    QString createdPath;
+    QString err;
+    if (!workspaceMgr_->createProjectFile(isl->targetPath, newRawName, &createdPath, &err)) {
+        if (codeHeader_) codeHeader_->setStatusMessage(err.isEmpty() ? QStringLiteral("Create failed") : err, false, true);
+        return;
+    }
+
+    codeDock_->applyProjectFileAdded(createdPath, workspaceMgr_->readFileContent(createdPath));
+    o2AsmCache_.clear();
+    if (codeHeader_) {
+        codeHeader_->setStatusMessage(QStringLiteral("Added %1").arg(QFileInfo(createdPath).fileName()), false, false);
+    }
+}
+
+void MainWindow::onProjectFileDeleteConfirmed(const QString& filePath) {
+    auto* isl = activeIsland();
+    if (!isl || !workspaceMgr_->isProjectFolder(isl->targetPath)) return;
+
+    autoSaveCurrentIfDirty();
+    if (traceCtrl_->isRunning()) {
+        traceCtrl_->cancel();
+    }
+
+    const QString deletedName = QFileInfo(filePath).fileName();
+    QString err;
+    if (!workspaceMgr_->deleteProjectFile(isl->targetPath, filePath, &err)) {
+        if (codeHeader_) codeHeader_->setStatusMessage(err.isEmpty() ? QStringLiteral("Delete failed") : err, false, true);
+        return;
+    }
+
+    codeDock_->applyProjectFileRemoved(filePath);
+    o2AsmCache_.clear();
+    if (codeHeader_) {
+        codeHeader_->setStatusMessage(QStringLiteral("Deleted %1").arg(deletedName), false, false);
+    }
 }
 
 } // namespace cviz

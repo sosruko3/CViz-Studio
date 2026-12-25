@@ -199,6 +199,8 @@ add_library(cviz_ui STATIC
   src/ui/ShortcutManager.cpp
   src/ui/IconFactory.hpp
   src/ui/IconFactory.cpp
+  src/ui/InlineNameEditor.hpp
+  src/ui/InlineNameEditor.cpp
   src/ui/CodeHeaderBar.hpp
   src/ui/CodeHeaderBar.cpp
   src/ui/IslandActionStrip.hpp

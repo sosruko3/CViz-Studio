@@ -11,6 +11,7 @@
 #include <QFont>
 #include <QFontMetricsF>
 #include <QGraphicsScene>
+#include <QGraphicsSceneContextMenuEvent>
 #include <QGraphicsSceneHoverEvent>
 #include <QGraphicsSceneMouseEvent>
 #include <QGraphicsView>
@@ -638,6 +639,15 @@ void DsIslandItem::mouseDoubleClickEvent(QGraphicsSceneMouseEvent* event) {
         }
     }
     QGraphicsObject::mouseDoubleClickEvent(event);
+}
+
+void DsIslandItem::contextMenuEvent(QGraphicsSceneContextMenuEvent* event) {
+    if (framed_ && titleBarRect().contains(event->pos())) {
+        emit titleBarContextMenuRequested(islandId_, event->screenPos());
+        event->accept();
+        return;
+    }
+    QGraphicsObject::contextMenuEvent(event);
 }
 
 void DsIslandItem::setTheme(const Theme& theme) {
