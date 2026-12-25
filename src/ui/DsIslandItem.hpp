@@ -70,6 +70,7 @@ public:
 
     void setTheme(const Theme& theme);
     void clearScene();
+    void prepareForRemoval();
 
     LayoutResult applyStep(
         const TraceStep* step,

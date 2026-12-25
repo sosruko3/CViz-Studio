@@ -474,8 +474,8 @@ void DsIslandItem::mousePressEvent(QGraphicsSceneMouseEvent* event) {
     if (framed_) {
         const HoverZone hz = hitTest(event->pos());
         if (hz == HoverZone::BtnClose) {
-            emit unpinRequested(islandId_);
             event->accept();
+            emit unpinRequested(islandId_);
             return;
         }
         if (hz == HoverZone::BtnFit) {
@@ -658,6 +658,13 @@ void DsIslandItem::setTheme(const Theme& theme) {
     rebuildStaticDecorations();
     updateEdgePaths();
     update();
+}
+
+void DsIslandItem::prepareForRemoval() {
+    anim_.stop();
+    dragKind_ = DragKind::None;
+    hoverZone_ = HoverZone::None;
+    hoveredEdge_.reset();
 }
 
 void DsIslandItem::clearScene() {

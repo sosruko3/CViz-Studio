@@ -234,6 +234,13 @@ void MainWindow::onIslandUnpinRequested(const QString& islandId) {
         return;
     }
 
+    if (tracingIslandId_ == islandId) {
+        tracingIslandId_.clear();
+        if (traceCtrl_->isRunning()) {
+            traceCtrl_->cancel();
+        }
+    }
+
     islands_.remove(islandId);
     canvas_->removeIsland(islandId);
 

@@ -2227,6 +2227,54 @@ void testPairedProjectTabsAndReorder() {
     CHECK(AppSettingsStore::loadProjectTabOrder(testProjKey).isEmpty());
 }
 
+void testIslandUnpinDoesNotCrash() {
+    WorldCanvasView canvas;
+    canvas.resize(1200, 800);
+    canvas.show();
+    QApplication::processEvents();
+
+    auto* i1 = canvas.addOrGetIsland("island-1", "a.c", "/tmp/a.c");
+    auto* i2 = canvas.addOrGetIsland("island-2", "b.c", "/tmp/b.c");
+    i1->setPos(0, 0);
+    i1->setFrameSize(QSizeF(400, 300));
+    i2->setPos(460, 0);
+    i2->setFrameSize(QSizeF(400, 300));
+    canvas.setActiveIsland("island-1");
+    canvas.setCameraRect(QRectF(-40, -40, 960, 420));
+    QApplication::processEvents();
+
+    int unpinCount = 0;
+    QObject::connect(&canvas, &WorldCanvasView::islandUnpinRequested, [&](const QString& id) {
+        ++unpinCount;
+        canvas.removeIsland(id);
+    });
+
+    // Hit the exact center of island-2's X button (tb.right() - 32 + 14, tb.top() + 6 + 13)
+    const QRectF tb2 = i2->titleBarSceneRect();
+    const QPointF closeCenterScene(tb2.right() - 18.0, tb2.top() + 19.0);
+    const QPoint vpPt = canvas.mapFromScene(closeCenterScene);
+
+    // Rapid double-click must remove island-2 cleanly exactly once without UAF crash
+    QMouseEvent press1(QEvent::MouseButtonPress, vpPt, vpPt, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+    QMouseEvent release1(QEvent::MouseButtonRelease, vpPt, vpPt, Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+    QMouseEvent press2(QEvent::MouseButtonDblClick, vpPt, vpPt, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+    QMouseEvent release2(QEvent::MouseButtonRelease, vpPt, vpPt, Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+    QApplication::sendEvent(canvas.viewport(), &press1);
+    QApplication::sendEvent(canvas.viewport(), &release1);
+    QApplication::sendEvent(canvas.viewport(), &press2);
+    QApplication::sendEvent(canvas.viewport(), &release2);
+
+    CHECK(unpinCount == 1);
+    CHECK(canvas.island("island-2") == nullptr);
+    CHECK(canvas.island("island-1") != nullptr);
+    CHECK(canvas.allIslands().size() == 1);
+
+    // Flush deferred delete under ASan/UBSan to verify clean teardown
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    QApplication::processEvents();
+    CHECK(canvas.allIslands().size() == 1);
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -2255,6 +2303,7 @@ int main(int argc, char** argv) {
     testTreeSitterHighlightingAndFolding();
     testFileManagementOperations();
     testPairedProjectTabsAndReorder();
+    testIslandUnpinDoesNotCrash();
     std::printf("All layout_tests passed!\n");
     return 0;
 }

@@ -202,8 +202,11 @@ void WorldCanvasView::removeIsland(const QString& id) {
     auto* item = islands_.take(id);
     if (!item) return;
     minimapColorSlots_.remove(id);
+    item->prepareForRemoval();
+    // Disconnect and defer delete: this may run synchronously inside item's own mousePressEvent (e.g. X button).
+    item->disconnect(this);
     scene_.removeItem(item);
-    delete item;
+    item->deleteLater();
     if (activeIslandId_ == id) activeIslandId_.clear();
     if (lastFocusedIslandId_ == id) {
         lastFocusedIslandId_ = islands_.isEmpty() ? QString() : islands_.keys().first();
@@ -217,8 +220,10 @@ void WorldCanvasView::clearIslands() {
     camAnim_.stop();
     endIslandCreationPreview(false, false);
     for (auto* it : islands_) {
+        it->prepareForRemoval();
+        it->disconnect(this);
         scene_.removeItem(it);
-        delete it;
+        it->deleteLater();
     }
     islands_.clear();
     minimapColorSlots_.clear();
