@@ -12,6 +12,7 @@
 #include <QKeySequence>
 #include <QMenu>
 #include <QShortcut>
+#include <QStyle>
 #include <QVBoxLayout>
 #include <algorithm>
 #include <cmath>
@@ -47,6 +48,15 @@ QByteArray pickEditorMonoFontFamily() {
         }
     }
     return QFontDatabase::systemFont(QFontDatabase::FixedFont).family().toUtf8();
+}
+
+bool isSourceExtLower(const QString& ext) {
+    return ext == QLatin1String("c") || ext == QLatin1String("cpp") ||
+           ext == QLatin1String("cc") || ext == QLatin1String("cxx");
+}
+
+bool isHeaderExtLower(const QString& ext) {
+    return ext == QLatin1String("h") || ext == QLatin1String("hpp");
 }
 
 bool sameCodeFile(const std::string& a, const QString& b) {
@@ -92,8 +102,13 @@ void CodeEditorDock::setupUi() {
     tabRowLay->setSpacing(2);
 
     fileTabBar_ = new QTabBar(tabBarRow_);
+    fileTabBar_->setObjectName("ProjectFileTabBar");
     fileTabBar_->setExpanding(false);
     fileTabBar_->setDrawBase(false);
+    fileTabBar_->setMovable(true);
+    fileTabBar_->setUsesScrollButtons(true);
+    fileTabBar_->setElideMode(Qt::ElideNone);
+    fileTabBar_->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
     fileTabBar_->setContextMenuPolicy(Qt::CustomContextMenu);
     tabRowLay->addWidget(fileTabBar_, 0);
 
@@ -203,12 +218,13 @@ void CodeEditorDock::setupUi() {
     rootLay_->addWidget(editor_, 1);
 
     connect(fileTabBar_, &QTabBar::currentChanged, this, [this](int idx) {
-        if (idx < 0 || idx >= tabOrder_.size()) return;
-        switchToFileTab(tabOrder_[idx], false);
+        if (rebuildingTabs_ || idx < 0 || idx >= tabSlots_.size()) return;
+        switchToFileTab(tabSlots_[idx].activePath(), false);
     });
+    connect(fileTabBar_, &QTabBar::tabMoved, this, &CodeEditorDock::onTabMoved);
     connect(fileTabBar_, &QTabBar::tabBarDoubleClicked, this, [this](int idx) {
-        if (!isProjectFolder_ || idx < 0 || idx >= tabOrder_.size()) return;
-        beginInlineRenameProjectFile(tabOrder_[idx]);
+        if (!isProjectFolder_ || idx < 0 || idx >= tabSlots_.size()) return;
+        beginInlineRenameProjectFile(tabSlots_[idx].activePath());
     });
     connect(fileTabBar_, &QWidget::customContextMenuRequested, this, &CodeEditorDock::onTabContextMenu);
     connect(btnAddProjectFile_, &QPushButton::clicked, this, &CodeEditorDock::beginInlineAddProjectFile);
@@ -286,7 +302,7 @@ void CodeEditorDock::setupUi() {
                 editor_->setModified(false);
                 editor_->blockSignals(false);
                 if (lexer_) {
-                    lexer_->setLanguageForFile(pendingConflictFile_, tabOrder_, pendingDiskContent_);
+                    lexer_->setLanguageForFile(pendingConflictFile_, allFiles_, pendingDiskContent_);
                 }
             }
             refreshTabTitles();
@@ -305,6 +321,8 @@ void CodeEditorDock::setupUi() {
     connect(scFind, &QShortcut::activated, this, [this]() { openFindBar(false); });
     auto* scReplace = new QShortcut(QKeySequence("Ctrl+Shift+H"), container, nullptr, nullptr, Qt::WidgetWithChildrenShortcut);
     connect(scReplace, &QShortcut::activated, this, [this]() { openFindBar(true); });
+    auto* scSwapHdr = new QShortcut(QKeySequence("Alt+O"), container, nullptr, nullptr, Qt::WidgetWithChildrenShortcut);
+    connect(scSwapHdr, &QShortcut::activated, this, &CodeEditorDock::toggleHeaderSource);
 }
 
 void CodeEditorDock::setupAutocomplete() {
@@ -668,32 +686,32 @@ void CodeEditorDock::setInlineLensSettings(const InlineLensSettings& settings) {
 void CodeEditorDock::loadTargetFiles(
     const QString& targetName,
     const QList<QPair<QString, QString>>& filesAndContents,
-    bool isProjectFolder
+    bool isProjectFolder,
+    const QStringList& preferredSlotOrder
 ) {
     cancelInlineActions();
     targetName_ = targetName;
     isProjectFolder_ = isProjectFolder;
     buffers_.clear();
-    tabOrder_.clear();
+    allFiles_.clear();
+    tabSlots_.clear();
+    preferredSlotOrder_ = preferredSlotOrder;
     lastCompileError_ = nullptr;
     activeFilePath_.clear();
     pinnedDrawerLine_ = -1;
     hoveredDrawerLine_ = -1;
 
-    fileTabBar_->blockSignals(true);
-    while (fileTabBar_->count() > 0) fileTabBar_->removeTab(0);
-
     for (const auto& [absPath, content] : filesAndContents) {
         const QString clean = QFileInfo(absPath).absoluteFilePath();
         buffers_[clean] = TabBuffer{clean, content, false, 0, 0, 0};
-        tabOrder_.push_back(clean);
-        fileTabBar_->addTab(QFileInfo(clean).fileName());
+        allFiles_.push_back(clean);
     }
-    fileTabBar_->blockSignals(false);
+
+    rebuildTabSlots();
     updateTabBarVisibility();
 
-    if (!tabOrder_.isEmpty()) {
-        switchToFileTab(tabOrder_.first(), true);
+    if (!tabSlots_.isEmpty()) {
+        switchToFileTab(tabSlots_.first().activePath(), true);
     } else {
         editor_->blockSignals(true);
         editor_->clear();
@@ -706,9 +724,194 @@ void CodeEditorDock::loadTargetFiles(
 }
 
 void CodeEditorDock::updateTabBarVisibility() {
-    const bool showRow = isProjectFolder_ || tabOrder_.size() > 1;
+    const bool showRow = isProjectFolder_ || tabSlots_.size() > 1;
     tabBarRow_->setVisible(showRow);
     btnAddProjectFile_->setVisible(isProjectFolder_);
+}
+
+QStringList CodeEditorDock::slotOrderKeys() const {
+    QStringList keys;
+    keys.reserve(tabSlots_.size());
+    for (const auto& s : tabSlots_) {
+        keys.push_back(s.key);
+    }
+    return keys;
+}
+
+int CodeEditorDock::slotIndexForFile(const QString& absPath) const {
+    const QString clean = QFileInfo(absPath).absoluteFilePath();
+    for (int i = 0; i < tabSlots_.size(); ++i) {
+        if (tabSlots_[i].sourcePath == clean || tabSlots_[i].headerPath == clean) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+bool CodeEditorDock::toggleHeaderSource() {
+    const int idx = slotIndexForFile(activeFilePath_);
+    if (idx < 0 || !tabSlots_[idx].isPaired()) return false;
+    const QString partner = tabSlots_[idx].partnerPath();
+    if (partner.isEmpty()) return false;
+    switchToFileTab(partner, true);
+    return true;
+}
+
+void CodeEditorDock::rebuildTabSlots() {
+    // Remember each slot's currently viewed half across rebuilds
+    QMap<QString, bool> prevShowingHeader;
+    for (const auto& s : tabSlots_) {
+        prevShowingHeader.insert(s.key, s.showingHeader);
+    }
+
+    QVector<TabSlot> built;
+    for (const QString& absPath : allFiles_) {
+        const QFileInfo fi(absPath);
+        const QString ext = fi.suffix().toLower();
+        const QString stemKey = fi.completeBaseName().toLower();
+        const QString fileKey = fi.fileName().toLower();
+
+        if (isSourceExtLower(ext)) {
+            int pairIdx = -1;
+            for (int i = 0; i < built.size(); ++i) {
+                if (built[i].key == stemKey && built[i].sourcePath.isEmpty()) {
+                    pairIdx = i;
+                    break;
+                }
+            }
+            if (pairIdx >= 0) {
+                built[pairIdx].sourcePath = absPath;
+                if (!prevShowingHeader.contains(stemKey)) {
+                    built[pairIdx].showingHeader = false;
+                }
+            } else {
+                const bool stemTaken = std::any_of(built.begin(), built.end(), [&](const TabSlot& s) {
+                    return s.key == stemKey;
+                });
+                TabSlot slot;
+                slot.key = stemTaken ? fileKey : stemKey;
+                slot.sourcePath = absPath;
+                slot.showingHeader = false;
+                built.push_back(std::move(slot));
+            }
+        } else if (isHeaderExtLower(ext)) {
+            int pairIdx = -1;
+            for (int i = 0; i < built.size(); ++i) {
+                if (built[i].key == stemKey && built[i].headerPath.isEmpty()) {
+                    pairIdx = i;
+                    break;
+                }
+            }
+            if (pairIdx >= 0) {
+                built[pairIdx].headerPath = absPath;
+            } else {
+                const bool stemTaken = std::any_of(built.begin(), built.end(), [&](const TabSlot& s) {
+                    return s.key == stemKey;
+                });
+                TabSlot slot;
+                slot.key = stemTaken ? fileKey : stemKey;
+                slot.headerPath = absPath;
+                slot.showingHeader = true;
+                built.push_back(std::move(slot));
+            }
+        } else {
+            TabSlot slot;
+            slot.key = fileKey;
+            slot.sourcePath = absPath;
+            built.push_back(std::move(slot));
+        }
+    }
+
+    // Apply preferred/saved slot ordering (keep unknown new slots after saved ones; default main first)
+    QVector<TabSlot> ordered;
+    ordered.reserve(built.size());
+    if (!preferredSlotOrder_.isEmpty()) {
+        for (const QString& prefKey : preferredSlotOrder_) {
+            for (int i = 0; i < built.size(); ++i) {
+                if (built[i].key == prefKey) {
+                    ordered.push_back(built.takeAt(i));
+                    break;
+                }
+            }
+        }
+    } else {
+        for (int i = 0; i < built.size(); ++i) {
+            if (built[i].key == QLatin1String("main")) {
+                ordered.push_back(built.takeAt(i));
+                break;
+            }
+        }
+    }
+    for (auto& rem : built) {
+        ordered.push_back(std::move(rem));
+    }
+
+    // Restore showingHeader state and ensure activeFilePath_'s half is visible
+    for (auto& slot : ordered) {
+        if (slot.isPaired()) {
+            if (prevShowingHeader.contains(slot.key)) {
+                slot.showingHeader = prevShowingHeader.value(slot.key);
+            }
+        } else {
+            slot.showingHeader = !slot.headerPath.isEmpty() && slot.sourcePath.isEmpty();
+        }
+        if (!activeFilePath_.isEmpty()) {
+            if (slot.headerPath == activeFilePath_) slot.showingHeader = true;
+            else if (slot.sourcePath == activeFilePath_) slot.showingHeader = false;
+        }
+    }
+
+    tabSlots_ = std::move(ordered);
+    rebuildTabBarFromSlots();
+}
+
+void CodeEditorDock::rebuildTabBarFromSlots() {
+    rebuildingTabs_ = true;
+    fileTabBar_->blockSignals(true);
+    while (fileTabBar_->count() > 0) {
+        fileTabBar_->removeTab(0);
+    }
+
+    for (int i = 0; i < tabSlots_.size(); ++i) {
+        fileTabBar_->addTab(QString());
+        if (tabSlots_[i].isPaired()) {
+            auto* pill = new QPushButton(fileTabBar_);
+            pill->setObjectName(QStringLiteral("TabPairPill"));
+            pill->setCursor(Qt::PointingHandCursor);
+            pill->setFocusPolicy(Qt::NoFocus);
+            pill->setFixedHeight(17);
+            // Resolve slot dynamically by widget identity so drag-reordering never stales captured indices.
+            connect(pill, &QPushButton::clicked, this, [this, pill]() {
+                for (int k = 0; k < fileTabBar_->count() && k < tabSlots_.size(); ++k) {
+                    if (fileTabBar_->tabButton(k, QTabBar::RightSide) == pill) {
+                        const QString partner = tabSlots_[k].partnerPath();
+                        if (!partner.isEmpty()) {
+                            switchToFileTab(partner, true);
+                        }
+                        break;
+                    }
+                }
+            });
+            fileTabBar_->setTabButton(i, QTabBar::RightSide, pill);
+        }
+    }
+
+    refreshTabTitles();
+
+    const int activeIdx = slotIndexForFile(activeFilePath_);
+    if (activeIdx >= 0) {
+        fileTabBar_->setCurrentIndex(activeIdx);
+    }
+    fileTabBar_->blockSignals(false);
+    rebuildingTabs_ = false;
+}
+
+void CodeEditorDock::onTabMoved(int from, int to) {
+    if (rebuildingTabs_) return;
+    if (from < 0 || to < 0 || from >= tabSlots_.size() || to >= tabSlots_.size() || from == to) return;
+    tabSlots_.move(from, to);
+    preferredSlotOrder_ = slotOrderKeys();
+    emit projectTabOrderChanged(preferredSlotOrder_);
 }
 
 void CodeEditorDock::styleDeleteBanner() {
@@ -739,7 +942,7 @@ void CodeEditorDock::setProjectFileValidators(
 void CodeEditorDock::beginInlineRenameProjectFile(const QString& absPath) {
     if (!isProjectFolder_ || !tabInlineEdit_) return;
     const QString clean = QFileInfo(absPath).absoluteFilePath();
-    const int idx = tabOrder_.indexOf(clean);
+    const int idx = slotIndexForFile(clean);
     if (idx < 0) return;
 
     hideInlineDeleteConfirm();
@@ -819,26 +1022,67 @@ void CodeEditorDock::onTabContextMenu(const QPoint& pos) {
     if (!isProjectFolder_) return;
     const int idx = fileTabBar_->tabAt(pos);
     QMenu menu(this);
-    if (idx >= 0 && idx < tabOrder_.size()) {
-        const QString filePath = tabOrder_[idx];
-        const QString fileName = QFileInfo(filePath).fileName();
-        auto* actRename = menu.addAction(QStringLiteral("Rename %1").arg(fileName));
-        connect(actRename, &QAction::triggered, this, [this, filePath]() {
-            beginInlineRenameProjectFile(filePath);
-        });
+    if (idx >= 0 && idx < tabSlots_.size()) {
+        const TabSlot& slot = tabSlots_[idx];
+        const QString activePath = slot.activePath();
+        const QString activeName = QFileInfo(activePath).fileName();
 
-        const bool deletable = !canDeleteFile_ || canDeleteFile_(filePath);
-        auto* actDelete = menu.addAction(QStringLiteral("Delete %1").arg(fileName));
-        actDelete->setEnabled(deletable);
-        if (!deletable) {
-            actDelete->setToolTip(QStringLiteral("Project needs at least one .c/.cpp file"));
+        if (slot.isPaired()) {
+            const QString partnerPath = slot.partnerPath();
+            const QString partnerName = QFileInfo(partnerPath).fileName();
+            auto* actSwitch = menu.addAction(QStringLiteral("Switch to %1  (Alt+O)").arg(partnerName));
+            connect(actSwitch, &QAction::triggered, this, [this, partnerPath]() {
+                switchToFileTab(partnerPath, true);
+            });
+            menu.addSeparator();
+
+            auto* actRenameCur = menu.addAction(QStringLiteral("Rename %1").arg(activeName));
+            connect(actRenameCur, &QAction::triggered, this, [this, activePath]() {
+                beginInlineRenameProjectFile(activePath);
+            });
+            auto* actRenamePartner = menu.addAction(QStringLiteral("Rename %1").arg(partnerName));
+            connect(actRenamePartner, &QAction::triggered, this, [this, partnerPath]() {
+                beginInlineRenameProjectFile(partnerPath);
+            });
+
+            const bool canDelActive = !canDeleteFile_ || canDeleteFile_(activePath);
+            auto* actDelCur = menu.addAction(QStringLiteral("Delete %1").arg(activeName));
+            actDelCur->setEnabled(canDelActive);
+            connect(actDelCur, &QAction::triggered, this, [this, activePath, activeName]() {
+                showInlineDeleteConfirm(
+                    QStringLiteral("Delete %1 permanently?").arg(activeName),
+                    [this, activePath]() { emit projectFileDeleteConfirmed(activePath); }
+                );
+            });
+
+            const bool canDelPartner = !canDeleteFile_ || canDeleteFile_(partnerPath);
+            auto* actDelPartner = menu.addAction(QStringLiteral("Delete %1").arg(partnerName));
+            actDelPartner->setEnabled(canDelPartner);
+            connect(actDelPartner, &QAction::triggered, this, [this, partnerPath, partnerName]() {
+                showInlineDeleteConfirm(
+                    QStringLiteral("Delete %1 permanently?").arg(partnerName),
+                    [this, partnerPath]() { emit projectFileDeleteConfirmed(partnerPath); }
+                );
+            });
+        } else {
+            auto* actRename = menu.addAction(QStringLiteral("Rename %1").arg(activeName));
+            connect(actRename, &QAction::triggered, this, [this, activePath]() {
+                beginInlineRenameProjectFile(activePath);
+            });
+
+            const bool deletable = !canDeleteFile_ || canDeleteFile_(activePath);
+            auto* actDelete = menu.addAction(QStringLiteral("Delete %1").arg(activeName));
+            actDelete->setEnabled(deletable);
+            if (!deletable) {
+                actDelete->setToolTip(QStringLiteral("Project needs at least one .c/.cpp file"));
+            }
+            connect(actDelete, &QAction::triggered, this, [this, activePath, activeName]() {
+                showInlineDeleteConfirm(
+                    QStringLiteral("Delete %1 permanently?").arg(activeName),
+                    [this, activePath]() { emit projectFileDeleteConfirmed(activePath); }
+                );
+            });
         }
-        connect(actDelete, &QAction::triggered, this, [this, filePath, fileName]() {
-            showInlineDeleteConfirm(
-                QStringLiteral("Delete %1 permanently?").arg(fileName),
-                [this, filePath]() { emit projectFileDeleteConfirmed(filePath); }
-            );
-        });
         menu.addSeparator();
     }
 
@@ -878,8 +1122,12 @@ void CodeEditorDock::applyTargetRenamed(
     }
     buffers_ = std::move(nextBuffers);
 
-    for (QString& p : tabOrder_) {
+    for (QString& p : allFiles_) {
         p = remapPath(p);
+    }
+    for (auto& slot : tabSlots_) {
+        if (!slot.sourcePath.isEmpty()) slot.sourcePath = remapPath(slot.sourcePath);
+        if (!slot.headerPath.isEmpty()) slot.headerPath = remapPath(slot.headerPath);
     }
     if (!activeFilePath_.isEmpty()) {
         activeFilePath_ = remapPath(activeFilePath_);
@@ -890,7 +1138,7 @@ void CodeEditorDock::applyTargetRenamed(
 
     refreshTabTitles();
     if (lexer_ && !activeFilePath_.isEmpty()) {
-        lexer_->setLanguageForFile(activeFilePath_, tabOrder_, editor_->text());
+        lexer_->setLanguageForFile(activeFilePath_, allFiles_, editor_->text());
     }
 }
 
@@ -901,13 +1149,24 @@ void CodeEditorDock::applyProjectFileRenamed(
 ) {
     const QString cleanOld = QFileInfo(oldPath).absoluteFilePath();
     const QString cleanNew = QFileInfo(newPath).absoluteFilePath();
-    const int idx = tabOrder_.indexOf(cleanOld);
-    if (idx < 0 || !buffers_.contains(cleanOld)) return;
+    const int fileIdx = allFiles_.indexOf(cleanOld);
+    if (fileIdx < 0 || !buffers_.contains(cleanOld)) return;
+
+    const int oldSlotIdx = slotIndexForFile(cleanOld);
+    const QString oldSlotKey = (oldSlotIdx >= 0) ? tabSlots_[oldSlotIdx].key : QString();
+    const QString newStemKey = QFileInfo(cleanNew).completeBaseName().toLower();
+    preferredSlotOrder_ = slotOrderKeys();
+    if (!oldSlotKey.isEmpty() && newStemKey != oldSlotKey && !preferredSlotOrder_.contains(newStemKey)) {
+        const int pos = preferredSlotOrder_.indexOf(oldSlotKey);
+        if (pos >= 0) {
+            preferredSlotOrder_.insert(pos + 1, newStemKey);
+        }
+    }
 
     TabBuffer moved = buffers_.take(cleanOld);
     moved.filePath = cleanNew;
     buffers_.insert(cleanNew, std::move(moved));
-    tabOrder_[idx] = cleanNew;
+    allFiles_[fileIdx] = cleanNew;
     if (activeFilePath_ == cleanOld) {
         activeFilePath_ = cleanNew;
     }
@@ -930,10 +1189,13 @@ void CodeEditorDock::applyProjectFileRenamed(
         }
     }
 
-    refreshTabTitles();
+    rebuildTabSlots();
+    updateTabBarVisibility();
+    preferredSlotOrder_ = slotOrderKeys();
     if (lexer_ && !activeFilePath_.isEmpty()) {
-        lexer_->setLanguageForFile(activeFilePath_, tabOrder_, editor_->text());
+        lexer_->setLanguageForFile(activeFilePath_, allFiles_, editor_->text());
     }
+    emit projectTabOrderChanged(preferredSlotOrder_);
     emit dirtyStateChanged(isDirty());
 }
 
@@ -944,11 +1206,10 @@ void CodeEditorDock::applyProjectFileAdded(const QString& newPath, const QString
         return;
     }
     flushCurrentTabState();
+    preferredSlotOrder_ = slotOrderKeys();
     buffers_[clean] = TabBuffer{clean, content, false, 0, 0, 0};
-    tabOrder_.push_back(clean);
-    fileTabBar_->blockSignals(true);
-    fileTabBar_->addTab(QFileInfo(clean).fileName());
-    fileTabBar_->blockSignals(false);
+    allFiles_.push_back(clean);
+    rebuildTabSlots();
     updateTabBarVisibility();
     switchToFileTab(clean, true);
 
@@ -960,23 +1221,34 @@ void CodeEditorDock::applyProjectFileAdded(const QString& newPath, const QString
 
 void CodeEditorDock::applyProjectFileRemoved(const QString& oldPath) {
     const QString clean = QFileInfo(oldPath).absoluteFilePath();
-    const int idx = tabOrder_.indexOf(clean);
-    if (idx < 0) return;
+    const int fileIdx = allFiles_.indexOf(clean);
+    if (fileIdx < 0) return;
+
+    const int oldSlotIdx = slotIndexForFile(clean);
+    QString fallbackPath;
+    if (oldSlotIdx >= 0) {
+        const TabSlot& s = tabSlots_[oldSlotIdx];
+        if (s.sourcePath == clean && !s.headerPath.isEmpty()) fallbackPath = s.headerPath;
+        else if (s.headerPath == clean && !s.sourcePath.isEmpty()) fallbackPath = s.sourcePath;
+    }
 
     const bool wasActive = (clean == activeFilePath_);
+    preferredSlotOrder_ = slotOrderKeys();
     buffers_.remove(clean);
-    tabOrder_.removeAt(idx);
-
-    fileTabBar_->blockSignals(true);
-    fileTabBar_->removeTab(idx);
-    fileTabBar_->blockSignals(false);
-    updateTabBarVisibility();
+    allFiles_.removeAt(fileIdx);
 
     if (wasActive) {
         activeFilePath_.clear();
-        if (!tabOrder_.isEmpty()) {
-            const int nextIdx = std::min(idx, static_cast<int>(tabOrder_.size()) - 1);
-            switchToFileTab(tabOrder_[nextIdx], true);
+    }
+    rebuildTabSlots();
+    updateTabBarVisibility();
+
+    if (wasActive) {
+        if (!fallbackPath.isEmpty() && buffers_.contains(fallbackPath)) {
+            switchToFileTab(fallbackPath, true);
+        } else if (!tabSlots_.isEmpty()) {
+            const int nextIdx = std::clamp(oldSlotIdx, 0, static_cast<int>(tabSlots_.size()) - 1);
+            switchToFileTab(tabSlots_[nextIdx].activePath(), true);
         } else {
             editor_->blockSignals(true);
             editor_->clear();
@@ -984,7 +1256,8 @@ void CodeEditorDock::applyProjectFileRemoved(const QString& oldPath) {
             editor_->blockSignals(false);
         }
     }
-    refreshTabTitles();
+    preferredSlotOrder_ = slotOrderKeys();
+    emit projectTabOrderChanged(preferredSlotOrder_);
     emit dirtyStateChanged(isDirty());
 }
 
@@ -1013,17 +1286,19 @@ void CodeEditorDock::switchToFileTab(const QString& absPath, bool updateTabBar) 
     editor_->setFirstVisibleLine(buf.firstVisibleLine);
     editor_->blockSignals(false);
     if (lexer_) {
-        lexer_->setLanguageForFile(clean, tabOrder_, buf.content);
+        lexer_->setLanguageForFile(clean, allFiles_, buf.content);
     }
     updateMarginWidth();
 
-    if (updateTabBar) {
-        const int idx = tabOrder_.indexOf(clean);
-        if (idx >= 0) {
+    const int slotIdx = slotIndexForFile(clean);
+    if (slotIdx >= 0) {
+        tabSlots_[slotIdx].showingHeader = (tabSlots_[slotIdx].headerPath == clean);
+        if (updateTabBar) {
             fileTabBar_->blockSignals(true);
-            fileTabBar_->setCurrentIndex(idx);
+            fileTabBar_->setCurrentIndex(slotIdx);
             fileTabBar_->blockSignals(false);
         }
+        refreshTabTitles();
     }
 
     // Reapply error markers for the newly shown file
@@ -1042,11 +1317,27 @@ void CodeEditorDock::switchToFileTab(const QString& absPath, bool updateTabBar) 
 }
 
 void CodeEditorDock::refreshTabTitles() {
-    for (int i = 0; i < tabOrder_.size(); ++i) {
-        const QString& p = tabOrder_[i];
-        QString name = QFileInfo(p).fileName();
-        if (buffers_.value(p).dirty) name = "● " + name;
+    for (int i = 0; i < tabSlots_.size() && i < fileTabBar_->count(); ++i) {
+        const TabSlot& slot = tabSlots_[i];
+        const QString curPath = slot.activePath();
+        QString name = QFileInfo(curPath).fileName();
+        if (buffers_.value(curPath).dirty) name = QStringLiteral("● ") + name;
         fileTabBar_->setTabText(i, name);
+
+        if (auto* pill = qobject_cast<QPushButton*>(fileTabBar_->tabButton(i, QTabBar::RightSide))) {
+            const QString partner = slot.partnerPath();
+            if (!partner.isEmpty()) {
+                const QString ext = QStringLiteral(".") + QFileInfo(partner).suffix();
+                const bool pDirty = buffers_.value(partner).dirty;
+                pill->setText(pDirty ? (QStringLiteral("●") + ext) : ext);
+                pill->setToolTip(QStringLiteral("Switch to %1 (Alt+O)").arg(QFileInfo(partner).fileName()));
+                if (pill->property("partnerDirty").toBool() != pDirty) {
+                    pill->setProperty("partnerDirty", pDirty);
+                    pill->style()->unpolish(pill);
+                    pill->style()->polish(pill);
+                }
+            }
+        }
     }
 }
 
@@ -1113,7 +1404,7 @@ void CodeEditorDock::handleExternalFileChange(const QString& absPath, const QStr
         editor_->setModified(false);
         editor_->blockSignals(false);
         if (lexer_) {
-            lexer_->setLanguageForFile(clean, tabOrder_, diskContent);
+            lexer_->setLanguageForFile(clean, allFiles_, diskContent);
         }
     }
     refreshTabTitles();

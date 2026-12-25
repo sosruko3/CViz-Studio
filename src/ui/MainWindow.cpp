@@ -197,6 +197,11 @@ void MainWindow::setupUi() {
     connect(codeDock_, &CodeEditorDock::projectFileRenameCommitted, this, &MainWindow::onProjectFileRenameCommitted);
     connect(codeDock_, &CodeEditorDock::projectFileAddCommitted, this, &MainWindow::onProjectFileAddCommitted);
     connect(codeDock_, &CodeEditorDock::projectFileDeleteConfirmed, this, &MainWindow::onProjectFileDeleteConfirmed);
+    connect(codeDock_, &CodeEditorDock::projectTabOrderChanged, this, [this](const QStringList& slotKeys) {
+        if (const auto* isl = activeIsland(); isl && workspaceMgr_->isProjectFolder(isl->targetPath)) {
+            AppSettingsStore::saveProjectTabOrder(QFileInfo(isl->targetPath).fileName(), slotKeys);
+        }
+    });
     codeDock_->setInlineLensSettings(lensSettings_);
     connect(callStackDock_, &CallStackDock::frameSelected, this, [this](int idx) {
         if (auto* isl = activeIsland()) {
@@ -581,7 +586,10 @@ void MainWindow::loadTargetIntoEditorAndApplyDirectives(IslandSession& isl) {
 
     const bool isProj = workspaceMgr_->isProjectFolder(isl.targetPath);
     if (codeHeader_) codeHeader_->setActiveTargetIsProject(isProj);
-    codeDock_->loadTargetFiles(workspaceMgr_->displayName(isl.targetPath), loaded, isProj);
+    const QStringList savedOrder = isProj
+        ? AppSettingsStore::loadProjectTabOrder(QFileInfo(isl.targetPath).fileName())
+        : QStringList{};
+    codeDock_->loadTargetFiles(workspaceMgr_->displayName(isl.targetPath), loaded, isProj, savedOrder);
 }
 
 void MainWindow::switchActiveIslandTarget(const QString& targetPath) {

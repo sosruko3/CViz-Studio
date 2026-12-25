@@ -3,6 +3,8 @@
 #include "core/TraceModel.hpp"
 
 #include <QSettings>
+#include <QString>
+#include <QStringList>
 #include <array>
 
 namespace cviz {
@@ -61,6 +63,10 @@ public:
     static void saveLensSettings(const InlineLensSettings& settings);
     static WorldVisualSettings loadWorldVisualSettings();
     static void saveWorldVisualSettings(const WorldVisualSettings& settings);
+    static QStringList loadProjectTabOrder(const QString& projectName);
+    static void saveProjectTabOrder(const QString& projectName, const QStringList& slotKeys);
+    static void renameProjectTabOrder(const QString& oldProjectName, const QString& newProjectName);
+    static void removeProjectTabOrder(const QString& projectName);
 };
 
 } // namespace cviz

@@ -121,4 +121,32 @@ void AppSettingsStore::saveWorldVisualSettings(const WorldVisualSettings& v) {
     qs.setValue("ui/showMinimap", v.showMinimap);
 }
 
+QStringList AppSettingsStore::loadProjectTabOrder(const QString& projectName) {
+    if (projectName.isEmpty()) return {};
+    QSettings qs = createSettings();
+    return qs.value(QStringLiteral("projectTabOrder/%1").arg(projectName)).toStringList();
+}
+
+void AppSettingsStore::saveProjectTabOrder(const QString& projectName, const QStringList& slotKeys) {
+    if (projectName.isEmpty()) return;
+    QSettings qs = createSettings();
+    qs.setValue(QStringLiteral("projectTabOrder/%1").arg(projectName), slotKeys);
+}
+
+void AppSettingsStore::renameProjectTabOrder(const QString& oldProjectName, const QString& newProjectName) {
+    if (oldProjectName.isEmpty() || newProjectName.isEmpty() || oldProjectName == newProjectName) return;
+    QSettings qs = createSettings();
+    const QString oldKey = QStringLiteral("projectTabOrder/%1").arg(oldProjectName);
+    if (!qs.contains(oldKey)) return;
+    const QStringList order = qs.value(oldKey).toStringList();
+    qs.remove(oldKey);
+    qs.setValue(QStringLiteral("projectTabOrder/%1").arg(newProjectName), order);
+}
+
+void AppSettingsStore::removeProjectTabOrder(const QString& projectName) {
+    if (projectName.isEmpty()) return;
+    QSettings qs = createSettings();
+    qs.remove(QStringLiteral("projectTabOrder/%1").arg(projectName));
+}
+
 } // namespace cviz

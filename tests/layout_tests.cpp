@@ -2126,6 +2126,107 @@ void testFileManagementOperations() {
     CHECK(!QFileInfo::exists(renamedProj));
 }
 
+void testPairedProjectTabsAndReorder() {
+    const QString mainC = "/tmp/p_pair/main.c";
+    const QString queueC = "/tmp/p_pair/queue.c";
+    const QString queueH = "/tmp/p_pair/queue.h";
+    const QString stackC = "/tmp/p_pair/stack.c";
+    const QString stackH = "/tmp/p_pair/stack.h";
+    const QString typesH = "/tmp/p_pair/types.h";
+
+    CodeEditorDock dock;
+    dock.loadTargetFiles(
+        "p_pair/ (project)",
+        {
+            {mainC, "int main(void) { return 0; }\n"},
+            {queueC, "#include \"queue.h\"\nint q_push(int x) { return x; }\n"},
+            {queueH, "#pragma once\nint q_push(int x);\n"},
+            {stackC, "#include \"stack.h\"\nint s_push(int x) { return x; }\n"},
+            {stackH, "#pragma once\nint s_push(int x);\n"},
+            {typesH, "#pragma once\ntypedef struct { int v; } Pair;\n"},
+        },
+        true
+    );
+
+    // 1) 6 files collapse into 4 visual tabs: [main.c] [queue.c|.h] [stack.c|.h] [types.h]
+    CHECK(dock.visualTabCount() == 4);
+    CHECK(dock.fileTabBar()->count() == 4);
+    CHECK(dock.fileTabBar()->isMovable());
+    CHECK(dock.slotOrderKeys() == QStringList({"main", "queue", "stack", "types"}));
+    CHECK(dock.currentFilePath() == mainC);
+
+    // 2) Partner pill exists on paired tabs (queue=1, stack=2) and not on unpaired (main=0, types=3)
+    CHECK(dock.fileTabBar()->tabButton(0, QTabBar::RightSide) == nullptr);
+    auto* queuePill = qobject_cast<QPushButton*>(dock.fileTabBar()->tabButton(1, QTabBar::RightSide));
+    auto* stackPill = qobject_cast<QPushButton*>(dock.fileTabBar()->tabButton(2, QTabBar::RightSide));
+    CHECK(queuePill != nullptr);
+    CHECK(stackPill != nullptr);
+    CHECK(dock.fileTabBar()->tabButton(3, QTabBar::RightSide) == nullptr);
+    CHECK(queuePill->text() == ".h");
+
+    // Clicking partner pill flips straight to queue.h in 1 click, pill updates to ".c"
+    queuePill->click();
+    CHECK(dock.currentFilePath() == queueH);
+    CHECK(queuePill->text() == ".c");
+
+    // Alt+O helper toggles back to queue.c and again to queue.h
+    CHECK(dock.toggleHeaderSource());
+    CHECK(dock.currentFilePath() == queueC);
+    CHECK(queuePill->text() == ".h");
+    CHECK(dock.toggleHeaderSource());
+    CHECK(dock.currentFilePath() == queueH);
+
+    // 3) Drag-reorder tabs via QTabBar::moveTab() updates slotOrderKeys & emits projectTabOrderChanged
+    QStringList lastEmittedOrder;
+    QObject::connect(&dock, &CodeEditorDock::projectTabOrderChanged, [&lastEmittedOrder](const QStringList& keys) {
+        lastEmittedOrder = keys;
+    });
+    dock.fileTabBar()->moveTab(2, 1); // move stack before queue -> main, stack, queue, types
+    CHECK(dock.slotOrderKeys() == QStringList({"main", "stack", "queue", "types"}));
+    CHECK(lastEmittedOrder == QStringList({"main", "stack", "queue", "types"}));
+
+    // Clicking queue's pill AFTER drag-reordering still flips queue (no stale index capture!)
+    queuePill->click();
+    CHECK(dock.currentFilePath() == queueC);
+
+    // 4) Renaming one half of a pair splits it; renaming the other half re-pairs them
+    const QString fifoH = "/tmp/p_pair/fifo.h";
+    const QString fifoC = "/tmp/p_pair/fifo.c";
+    dock.applyProjectFileRenamed(queueH, fifoH, {});
+    CHECK(dock.visualTabCount() == 5); // queue.c and fifo.h are now separate tabs
+    dock.applyProjectFileRenamed(queueC, fifoC, {});
+    CHECK(dock.visualTabCount() == 4); // fifo.c + fifo.h automatically re-paired!
+
+    // 5) Persisting & restoring custom slot order via AppSettingsStore (isolated from user's ~/.config)
+    QTemporaryDir tmpCfg;
+    CHECK(tmpCfg.isValid());
+    QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, tmpCfg.path());
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, tmpCfg.path());
+
+    const QString testProjKey = "__cviz_unit_test_tab_order__";
+    const QStringList savedOrder = {"types", "stack", "main", "queue"};
+    AppSettingsStore::saveProjectTabOrder(testProjKey, savedOrder);
+    const QStringList loadedOrder = AppSettingsStore::loadProjectTabOrder(testProjKey);
+    CHECK(loadedOrder == savedOrder);
+
+    dock.loadTargetFiles(
+        "p_pair/ (project)",
+        {
+            {mainC, "int main(void) { return 0; }\n"},
+            {queueC, "int q(void) { return 0; }\n"},
+            {queueH, "#pragma once\n"},
+            {stackC, "int s(void) { return 0; }\n"},
+            {stackH, "#pragma once\n"},
+            {typesH, "#pragma once\n"},
+        },
+        true,
+        loadedOrder
+    );
+    CHECK(dock.slotOrderKeys() == savedOrder);
+    AppSettingsStore::removeProjectTabOrder(testProjKey);
+    CHECK(AppSettingsStore::loadProjectTabOrder(testProjKey).isEmpty());
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -2153,6 +2254,7 @@ int main(int argc, char** argv) {
     testEndToEndCppStlTrace();
     testTreeSitterHighlightingAndFolding();
     testFileManagementOperations();
+    testPairedProjectTabsAndReorder();
     std::printf("All layout_tests passed!\n");
     return 0;
 }

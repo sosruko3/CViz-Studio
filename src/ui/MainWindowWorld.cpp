@@ -501,6 +501,9 @@ void MainWindow::performTargetRename(const QString& oldTargetPath, const QString
             }
         }
     }
+    if (wasFolder) {
+        AppSettingsStore::renameProjectTabOrder(QFileInfo(cleanOld).fileName(), QFileInfo(newTargetPath).fileName());
+    }
     o2AsmCache_.clear();
 
     if (wasActiveTarget) {
@@ -542,6 +545,7 @@ void MainWindow::performTargetDelete(const QString& targetPath) {
         return;
     }
 
+    AppSettingsStore::removeProjectTabOrder(deletedName);
     o2AsmCache_.clear();
 
     QStringList doomedIslands;

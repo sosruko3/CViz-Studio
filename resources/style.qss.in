@@ -190,6 +190,64 @@ QTabBar::tab:selected {
   font-weight: 600;
 }
 
+QTabBar#ProjectFileTabBar::tab {
+  padding: 4px 8px;
+  margin-right: 2px;
+}
+
+QTabBar#ProjectFileTabBar::scroller {
+  width: 32px;
+}
+
+QTabBar#ProjectFileTabBar QToolButton {
+  background-color: {{bg2}};
+  color: {{text1}};
+  border: 1px solid {{border}};
+  border-radius: 3px;
+  padding: 0px;
+  margin: 1px;
+}
+
+QTabBar#ProjectFileTabBar QToolButton:hover {
+  background-color: {{bg3}};
+  color: {{text0}};
+  border-color: {{borderStrong}};
+}
+
+QPushButton#ProjectAddFileBtn {
+  background-color: transparent;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  padding: 0px;
+}
+
+QPushButton#ProjectAddFileBtn:hover {
+  background-color: {{bg3}};
+  border-color: {{border}};
+}
+
+QPushButton#TabPairPill {
+  background-color: {{bg3}};
+  color: {{text2}};
+  border: 1px solid {{border}};
+  border-radius: 3px;
+  padding: 0px 4px;
+  font-family: "JetBrains Mono", "Fira Code", "SF Mono", "Menlo", "Cascadia Mono", "Consolas", monospace;
+  font-size: 10px;
+  font-weight: 600;
+}
+
+QPushButton#TabPairPill:hover {
+  background-color: {{bg2}};
+  color: {{accent}};
+  border-color: {{accent}};
+}
+
+QPushButton#TabPairPill[partnerDirty="true"] {
+  color: {{accent}};
+  border-color: {{accent}};
+}
+
 QSlider::groove:horizontal {
   height: 6px;
   background-color: {{bg3}};

@@ -97,6 +97,7 @@ const QVector<ShortcutSpec>& ShortcutManager::allShortcuts() {
         {"Code Editor", "Ctrl+Shift+D", "Editor", "Duplicate line or selection", true},
         {"Code Editor", "Alt+Up", "Editor", "Move selected line(s) up", true},
         {"Code Editor", "Alt+Down", "Editor", "Move selected line(s) down", true},
+        {"Code Editor", "Alt+O", "Editor", "Switch between paired source and header", true},
 
         // Mouse & Touchpad
         {"Mouse & Touchpad", "2-Finger Swipe", "Canvas", "Pan inner graph (inside island) or World Map", false},

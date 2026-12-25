@@ -34,7 +34,8 @@ public:
     void loadTargetFiles(
         const QString& targetName,
         const QList<QPair<QString, QString>>& filesAndContents,
-        bool isProjectFolder = false
+        bool isProjectFolder = false,
+        const QStringList& preferredSlotOrder = {}
     );
 
     // Incremental state-preserving updates for inline workspace/project file management
@@ -50,6 +51,11 @@ public:
     );
     void applyProjectFileAdded(const QString& newPath, const QString& content);
     void applyProjectFileRemoved(const QString& oldPath);
+
+    bool toggleHeaderSource();
+    int visualTabCount() const { return static_cast<int>(tabSlots_.size()); }
+    QStringList slotOrderKeys() const;
+    QTabBar* fileTabBar() const { return fileTabBar_; }
 
     void setProjectFileValidators(
         std::function<QString(const QString& oldPath, const QString& newName)> renameValidator,
@@ -93,6 +99,7 @@ signals:
     void projectFileRenameCommitted(const QString& oldPath, const QString& newRawName);
     void projectFileAddCommitted(const QString& newRawName);
     void projectFileDeleteConfirmed(const QString& filePath);
+    void projectTabOrderChanged(const QStringList& slotKeys);
 
 protected:
 private:
@@ -123,10 +130,32 @@ private:
     void setHoveredDrawerLine(int lineZero);
     void onGutterLineClicked(int lineZero);
     void updateMarginWidth();
+    struct TabSlot {
+        QString key;          // lowercase stem for paired/source slots, or lowercase filename for extra unpaired files
+        QString sourcePath;
+        QString headerPath;
+        bool showingHeader = false;
+
+        bool isPaired() const { return !sourcePath.isEmpty() && !headerPath.isEmpty(); }
+        QString activePath() const {
+            if (showingHeader && !headerPath.isEmpty()) return headerPath;
+            if (!sourcePath.isEmpty()) return sourcePath;
+            return headerPath;
+        }
+        QString partnerPath() const {
+            if (!isPaired()) return {};
+            return showingHeader ? sourcePath : headerPath;
+        }
+    };
+
     void flushCurrentTabState();
     void switchToFileTab(const QString& absPath, bool updateTabBar = true);
+    void rebuildTabSlots();
+    void rebuildTabBarFromSlots();
     void refreshTabTitles();
+    int slotIndexForFile(const QString& absPath) const;
     void onTabContextMenu(const QPoint& pos);
+    void onTabMoved(int from, int to);
     void updateTabBarVisibility();
     void styleDeleteBanner();
 
@@ -153,7 +182,10 @@ private:
     std::function<void()> pendingDeleteAction_;
 
     QMap<QString, TabBuffer> buffers_;
-    QStringList tabOrder_;
+    QStringList allFiles_;
+    QVector<TabSlot> tabSlots_;
+    QStringList preferredSlotOrder_;
+    bool rebuildingTabs_ = false;
     const CompileError* lastCompileError_ = nullptr;
     CostSummary costSummary_;
     bool hasCostSummary_ = false;
